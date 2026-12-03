@@ -1,3 +1,4 @@
+# Forks (repository owner other than leeguooooo) always run on GitHub-hosted runners: the build Mac is not theirs.
 name: Release binaries
 on:
   pull_request:
@@ -25,7 +26,7 @@ permissions:
 # release (which need all of them), only run on GitHub-hosted runners.
 jobs:
   verify-adapter:
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -40,11 +41,11 @@ jobs:
           cmp runner/build/classes.dex runner/adapter.dex
   build:
     # Self-hosted `build` Mac unless USE_HOSTED_RUNNERS == 'true'; fork PRs never run there.
-    if: vars.USE_HOSTED_RUNNERS == 'true' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(vars.USE_HOSTED_RUNNERS == 'true' && '[{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","name":"linux-x86_64"},{"runner":"macos-26-intel","target":"x86_64-apple-darwin","name":"darwin-x86_64"},{"runner":"macos-26","target":"aarch64-apple-darwin","name":"darwin-arm64"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","name":"windows-x86_64"}]' || '[{"runner":"build","target":"aarch64-apple-darwin","name":"darwin-arm64"}]') }}
+        include: ${{ fromJSON((vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo') && '[{"runner":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","name":"linux-x86_64"},{"runner":"macos-26-intel","target":"x86_64-apple-darwin","name":"darwin-x86_64"},{"runner":"macos-26","target":"aarch64-apple-darwin","name":"darwin-arm64"},{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","name":"windows-x86_64"}]' || '[{"runner":"build","target":"aarch64-apple-darwin","name":"darwin-arm64"}]') }}
     runs-on: ${{ matrix.runner == 'build' && fromJSON('["self-hosted","build"]') || matrix.runner }}
     timeout-minutes: 25
     steps:
@@ -92,12 +93,12 @@ jobs:
       # Only the release job consumes it, and that runs on GitHub-hosted runners; self-hosted the
       # upload is for inspection only (artifact storage is unavailable on this account).
       - uses: actions/upload-artifact@v4
-        continue-on-error: ${{ vars.USE_HOSTED_RUNNERS != 'true' }}
+        continue-on-error: ${{ (vars.USE_HOSTED_RUNNERS != 'true' && github.repository_owner == 'leeguooooo') }}
         with:
           name: android-use-${{ matrix.name }}
           path: dist/*
   phone:
-    if: vars.USE_HOSTED_RUNNERS == 'true'
+    if: (vars.USE_HOSTED_RUNNERS == 'true' || github.repository_owner != 'leeguooooo')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
