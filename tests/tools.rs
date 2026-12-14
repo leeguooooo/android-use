@@ -188,6 +188,8 @@ fn package_dumps_are_parsed() {
     let bare = parse_package("a.b", "versionCode=1\n    installerPackageName=null\n").unwrap();
     assert!(bare["installer"].is_null());
     assert_eq!(bare["signatures"], json!([]));
+    let inline = parse_package("a.b", "versionCode=9\nnonLocalizedLabel=My App\n").unwrap();
+    assert_eq!(inline["label"], "My App");
     assert!(parse_package("a.b", "Unable to find package: a.b\n").is_none());
     let apps = parse_packages("package:a.b versionCode:7\npackage:c.d\njunk\n");
     assert_eq!(apps.len(), 2);
@@ -218,6 +220,13 @@ case "$*" in
   "devices -l") printf 'List of devices attached\nS1 device usb:1 model:X\n' ;;
   *"monkey"*) echo "Events injected: 1" ;;
   *"dumpsys package a.b"*) printf 'versionCode=9 minSdk=1\nversionName=2.0\n' ;;
+  *"am get-current-user"*) if [ -e "$HOME/secondary" ]; then echo 10; else echo 0; fi ;;
+  *"pm list packages"*) printf 'package:a.b versionCode:9\npackage:c.d versionCode:10\npackage:e.f versionCode:12\n' ;;
+  *"ps -A -o NAME"*) printf 'NAME\na.b:service\nc.d.extra\n' ;;
+  *"app_process / com.androiduse.PackageInfoReader"*)
+    echo '{"package":"a.b","version_code":9,"label":"地图","version_name":"2.0","first_install_time":"2026-11-03 12:00:00"}'
+    echo '{"package":"c.d","version_code":10,"label":"地图","version_name":"1.0"}'
+    echo '{"package":"e.f","version_code":11,"label":"stale"}' ;;
   *"pm path a.b"*) echo "package:/data/app/a.b/base.apk" ;;
   *"pidof a.b"*) echo 123 ;;
   *"logcat"*) echo "line one" ;;
@@ -253,12 +262,38 @@ esac
         assert_eq!(value["version_name"], "2.0");
         assert_eq!(value["running"], true);
         assert_eq!(value["apk_paths"][0], "/data/app/a.b/base.apk");
+        assert_eq!(value["label"], "地图");
+        let (value, _) = cli(home.path(), &["adb", "apps"]).await;
+        let rows = &value["apps"];
+        assert_eq!(rows[0]["label"], rows[1]["label"]);
+        assert_eq!(rows[0]["package"], "a.b");
+        assert_eq!(rows[1]["package"], "c.d");
+        assert_eq!(rows[0]["running"], true);
+        assert_eq!(rows[1]["running"], false);
+        assert_eq!(rows[0]["first_install_time"], "2026-11-03 12:00:00");
+        assert_eq!(rows[1]["version_name"], "1.0");
+        assert!(rows[2]["label"].is_null());
+        assert_eq!(value["missing_labels"], 1);
         let (value, _) = cli(home.path(), &["adb", "logcat", "--tag", "T"]).await;
         assert_eq!(value["log"], "line one\n");
         let (value, log) = cli(home.path(), &["adb", "force-stop", "a.b;reboot"]).await;
         assert_eq!(value["error"], "invalid_package");
         assert!(!log.contains("reboot"));
     }
+    #[tokio::test]
+    async fn secondary_user_skips_primary_package_metadata() {
+        let home = tempfile::tempdir().unwrap();
+        let adb = home.path().join("adb");
+        std::fs::write(&adb, SCRIPT).unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(home.path().join("secondary"), "").unwrap();
+        let (value, log) = cli(home.path(), &["adb", "package", "a.b"]).await;
+        assert!(value["label"].is_null());
+        assert!(value["metadata_warning"].is_string());
+        assert!(!log.contains("app_process"));
+        assert!(!log.contains(" push "));
+    }
+
     #[tokio::test]
     async fn no_adb_device_explains_the_requirement() {
         let home = tempfile::tempdir().unwrap();

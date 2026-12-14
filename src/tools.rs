@@ -198,7 +198,7 @@ pub enum AdbCommand {
         /// Defaults to the daemon's foreground app.
         package: Option<String>,
     },
-    /// List installed packages with version codes.
+    /// List packages with localized labels, versions, install times and running state.
     Apps {
         /// Include system packages.
         #[arg(long)]
@@ -304,11 +304,16 @@ pub fn parse_package(name: &str, dumpsys: &str) -> Option<Value> {
     let signatures: Vec<&str> = field("signatures=")
         .and_then(|text| text.split("signatures:[").nth(1))
         .and_then(|text| text.split(']').next())
-        .map(|list| list.split(',').map(str::trim).filter(|s| !s.is_empty()).collect())
+        .map(|list| {
+            list.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
         .unwrap_or_default();
     let installer = first("installerPackageName=").filter(|v| *v != "null");
     Some(
-        json!({"package":name,"label":null,"version_name":first("versionName="),
+        json!({"package":name,"label":whole("nonLocalizedLabel=").filter(|s| !s.is_empty() && *s != "null"),"version_name":first("versionName="),
         "version_code":version_code.parse::<u64>().ok(),
         "first_install_time":whole("firstInstallTime="),
         "last_update_time":whole("lastUpdateTime="),
@@ -326,6 +331,113 @@ pub fn parse_packages(text: &str) -> Vec<Value> {
             Some(json!({"package":name,"version_code":version.and_then(|v| v.parse::<u64>().ok())}))
         })
         .collect()
+}
+
+// Resolve localized resources through the device's PackageManager in one
+// short-lived shell process. Never use a label as an identity or action target.
+async fn package_metadata(serial: &str, package: Option<&str>) -> Option<String> {
+    if package.is_some_and(|p| !valid_package(p)) {
+        return None;
+    }
+    // The system context is for user 0. Do not mix work/secondary profiles.
+    let user = adb(serial, &["shell", "am", "get-current-user"], 5)
+        .await
+        .ok()?;
+    if !user.ok || user.stdout.trim() != "0" {
+        return None;
+    }
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).ok()?;
+    let remote = format!(
+        "/data/local/tmp/android-use-info-{:032x}.dex",
+        u128::from_le_bytes(nonce)
+    );
+    let file = std::env::temp_dir().join(format!(
+        "android-use-info-{:032x}.dex",
+        u128::from_le_bytes(nonce)
+    ));
+    let local = file.to_str()?;
+    let mut output = std::fs::File::create_new(&file).ok()?;
+    let written = std::io::Write::write_all(
+        &mut output,
+        include_bytes!("../tools/package-info/package-info.dex"),
+    );
+    drop(output);
+    let push = if written.is_ok() {
+        adb(serial, &["push", local, &remote], 10).await
+    } else {
+        let _ = std::fs::remove_file(&file);
+        return None;
+    };
+    let _ = std::fs::remove_file(&file);
+    let result = if push.is_ok_and(|p| p.ok) {
+        let arg = package.unwrap_or("");
+        let cmd = format!(
+            "trap 'rm -f {remote}' EXIT; chmod 400 {remote} && CLASSPATH={remote} app_process / com.androiduse.PackageInfoReader {arg}"
+        );
+        adb(serial, &["shell", &cmd], 20)
+            .await
+            .ok()
+            .filter(|r| r.ok)
+    } else {
+        None
+    };
+    if result.is_none() {
+        let _ = adb(serial, &["shell", "rm", "-f", &remote], 5).await;
+    }
+    result.map(|r| r.stdout)
+}
+
+async fn process_names(serial: &str) -> Option<String> {
+    let ps = adb(serial, &["shell", "ps", "-A", "-o", "NAME"], 10)
+        .await
+        .ok()?;
+    (ps.ok && ps.stdout.lines().next()?.trim() == "NAME").then_some(ps.stdout)
+}
+
+fn enrich_packages(rows: &mut [Value], metadata: &str, processes: Option<&str>) {
+    let mut by_package = std::collections::HashMap::new();
+    for line in metadata.lines() {
+        if let Ok(item) = serde_json::from_str::<Value>(line) {
+            if let Some(package) = item["package"].as_str() {
+                by_package.insert(package.to_owned(), item);
+            }
+        }
+    }
+    let running: std::collections::HashSet<_> = processes
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.trim().split(':').next())
+        .collect();
+    for row in rows {
+        let Some(package) = row["package"].as_str() else {
+            continue;
+        };
+        let info = by_package.get(package).filter(|info| {
+            row["version_code"].is_null() || row["version_code"] == info["version_code"]
+        });
+        let active = processes.map(|_| running.contains(package));
+        if processes.is_some() {
+            row["running"] = json!(active);
+        }
+        for key in [
+            "label",
+            "version_name",
+            "version_code",
+            "first_install_time",
+            "last_update_time",
+        ] {
+            if row[key].is_null() {
+                row[key] = info
+                    .and_then(|i| i.get(key))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+            }
+        }
+        if processes.is_none() && row.get("running").is_none() {
+            row["running"] = Value::Null;
+        }
+    }
 }
 
 struct AdbOutput {
@@ -490,8 +602,24 @@ async fn run_adb_inner(
                 .lines()
                 .filter_map(|line| line.trim().strip_prefix("package:"))
                 .collect::<Vec<_>>());
-            let pid = adb(serial, &["shell", "pidof", &package], 15).await?;
-            info["running"] = json!(pid.ok && !pid.stdout.trim().is_empty());
+            let names = process_names(serial).await;
+            if names.is_none() {
+                if let Ok(pid) = adb(serial, &["shell", "pidof", &package], 15).await {
+                    if pid.ok || pid.stderr.is_empty() {
+                        info["running"] = json!(pid.ok && !pid.stdout.trim().is_empty());
+                    }
+                }
+            }
+            let metadata = package_metadata(serial, Some(&package)).await;
+            enrich_packages(
+                std::slice::from_mut(&mut info),
+                metadata.as_deref().unwrap_or(""),
+                names.as_deref(),
+            );
+            if info["label"].is_null() {
+                info["metadata_warning"] =
+                    json!("Localized label unavailable; use the package identifier");
+            }
             info["ok"] = json!(true);
             info["serial"] = json!(serial);
             info
@@ -503,7 +631,16 @@ async fn run_adb_inner(
             }
             let output = adb(serial, &args, 30).await?;
             if output.ok {
-                json!({"ok":true,"serial":serial,"apps":parse_packages(&output.stdout)})
+                let mut apps = parse_packages(&output.stdout);
+                let metadata = package_metadata(serial, None).await;
+                let names = process_names(serial).await;
+                enrich_packages(
+                    &mut apps,
+                    metadata.as_deref().unwrap_or(""),
+                    names.as_deref(),
+                );
+                let missing = apps.iter().filter(|a| a["label"].is_null()).count();
+                json!({"ok":true,"serial":serial,"apps":apps,"missing_labels":missing})
             } else {
                 failed("package_list_failed", &output)
             }

@@ -61,3 +61,9 @@ Agent 技能可通过 `npx skills add leeguooooo/android-use --skill android-use
 ### 目前支持哪些设备？
 
 适配器最低目标是 Android 8/API 26；无障碍截图要求 Android 11/API 30，首版 APK 是 ARM64。真机覆盖 Samsung SM-A155M、Android 16。重启、锁屏、深度后台冻结和其他厂商机型尚未完成验收。
+
+## 区分同名应用
+
+通过已授权的 ADB 执行 `android-use adb apps` 列出应用，或用 `android-use adb package com.example.app` 查看单个应用。省略包名时使用守护进程报告的前台应用。结果包含本地化应用名、包名、版本、安装及更新时间和进程状态。请按包名区分同名应用，进程存在不能证明应用在前台。
+
+主用户环境会临时复制内置查询程序到手机，调用 PackageManager 后清理，不安装 APK。设备限制读取时，应用名可能为空，查看 `metadata_warning` 或 `missing_labels`。

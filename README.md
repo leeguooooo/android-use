@@ -82,7 +82,9 @@ android-use adb package com.example.app   # omit the name for the foreground app
 android-use adb apps --all
 ```
 
-`recents`, `force-stop` and `restart` first take the daemon lease, so they refuse while another caller owns the phone. With only the accessibility companion, `adb recents` falls back to the companion's `GLOBAL_ACTION_RECENTS` (needs an updated phone app; older ones return `companion_outdated`). Android does not let an accessibility service stop another app, so `force-stop` and `restart` return `adb_required` there. MCP exposes the same three as `phone_recents`, `phone_force_stop` and `phone_restart_app`, served by the daemon at `POST /agent/device` with `{"command":"recents"|"force_stop"|"restart_app","package":...}`. `package` returns version, install times, APK paths and `running`; `label` stays null because ADB does not expose it.
+`recents`, `force-stop` and `restart` first take the daemon lease, so they refuse while another caller owns the phone. With only the accessibility companion, `adb recents` falls back to the companion's `GLOBAL_ACTION_RECENTS` (needs an updated phone app; older ones return `companion_outdated`). Android does not let an accessibility service stop another app, so `force-stop` and `restart` return `adb_required` there. MCP exposes the same three as `phone_recents`, `phone_force_stop` and `phone_restart_app`, served by the daemon at `POST /agent/device` with `{"command":"recents"|"force_stop"|"restart_app","package":...}`. `adb package` and `adb apps` include the package identifier, localized application label, version name and code, installation times and process state. Use the package identifier to distinguish duplicate labels. `package` also reports the APK paths, installer and signing information. A running process need not be in the foreground.
+
+These queries require authorized ADB. On the primary Android user they temporarily copy the bundled PackageManager reader to the shell's temporary directory and remove it after use. No app is installed. If local policy blocks the reader or the metadata is inconsistent, labels may be null. Check `metadata_warning` or `missing_labels`.
 
 ## Flows
 

@@ -42,3 +42,7 @@ To save a new flow, ask the user first. Then `phone_flow_draft(reset=true)`, per
 ## Accessibility companion
 
 A development companion supports Wi-Fi control without runtime ADB. Build with `ANDROID_SDK_ROOT=/path/to/sdk phone/build.sh`; create private pairing with `android-use pair --host COMPUTER_LAN_IP`, then `android-use install-app --apk phone/build/android-use-phone-arm64.apk` while USB debugging is temporarily authorized. Stop an existing ADB runner, then use `android-use connect --accessibility`. Confirm `backend:accessibility` and `drivable:true` before turning developer options off. Screenshots need API 30+. Pairing text is secret; do not print, publish or commit it. The phone app and persistent notification can stop control. After force-stop, the user must reopen the app; reconnection never replays actions.
+
+### Identify apps with authorized ADB
+
+Use `android-use adb apps` for localized labels alongside package names, versions, installation times and running state. Use `android-use adb package [PACKAGE]` for APK paths and signing details. This temporarily copies a PackageManager reader to the primary user's device and removes it after use. If a label is unavailable or duplicated, rely on the package ID. Never infer the foreground app from a running process alone.
