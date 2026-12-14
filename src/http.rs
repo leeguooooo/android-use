@@ -132,7 +132,7 @@ pub fn capabilities() -> Value {
         "actions":["tap","longpress","swipe","scroll","type","back","home","launch_app","wait_for"],
         "device_commands":{"recents":"adb or accessibility","force_stop":"adb only","restart_app":"adb only"},
         "action_schema":crate::tools::action_schema(),
-        "adb_only_commands":["recents","force-stop","restart","logcat","pull","package","apps"],
+        "adb_only_commands":["recents","force-stop","restart","logcat","pull","package","apps","clipboard get"],
         "elements":true,"non_bmp_tree_text":"preserved","screenshot":true,"batch":true,"delta":true,"snapshot_bound_tap":true,
         "input":{"coordinates":"normalized_0_to_1","text":"native_focused_field","append":true,"requires_clear_true":false,"insertion":"current_selection","max_characters":20000,"password_fields":"replace_only_redacted","webview_fields":"editable_accessibility_fields"},
         "max_batch_steps":32,"lease_seconds":30,"automatic_action_retry":false,

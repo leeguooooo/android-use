@@ -1,5 +1,6 @@
 //! Host-side helpers that sit beside the vendored control core: action schema
 //! docs and error details.
+mod clipboard;
 use phone_control::Action;
 use serde_json::{json, Value};
 
@@ -167,6 +168,11 @@ pub fn resize_png(
 /// so they are unavailable to a phone driven only by the accessibility companion.
 #[derive(clap::Subcommand)]
 pub enum AdbCommand {
+    /// Open a one-time paste page on the phone. User confirmation required.
+    Clipboard {
+        #[arg(value_parser = ["get"])]
+        operation: String,
+    },
     /// Open the recent apps screen (KEYCODE_APP_SWITCH).
     Recents,
     /// Stop a package with am force-stop.
@@ -210,7 +216,7 @@ impl AdbCommand {
     pub fn mutates(&self) -> bool {
         matches!(
             self,
-            Self::Recents | Self::ForceStop { .. } | Self::Restart { .. }
+            Self::Clipboard { .. } | Self::Recents | Self::ForceStop { .. } | Self::Restart { .. }
         )
     }
 }
@@ -503,6 +509,7 @@ async fn run_adb_inner(
     foreground: Option<String>,
 ) -> Result<Value, Value> {
     Ok(match command {
+        AdbCommand::Clipboard { .. } => return clipboard::get(serial).await,
         AdbCommand::Recents => {
             let args = ["shell", "input", "keyevent", "KEYCODE_APP_SWITCH"];
             let output = adb(serial, &args, 15).await?;

@@ -78,6 +78,7 @@ android-use adb force-stop com.example.app
 android-use adb restart com.example.app
 android-use adb logcat --tag MyTag --pid 1234 --since 1793000000 --lines 200
 android-use adb pull /sdcard/Download/logs.zip ./logs.zip
+android-use adb clipboard get             # foreground paste and approval on the phone
 android-use adb package com.example.app   # omit the name for the foreground app
 android-use adb apps --all
 ```
@@ -85,6 +86,10 @@ android-use adb apps --all
 `recents`, `force-stop` and `restart` first take the daemon lease, so they refuse while another caller owns the phone. With only the accessibility companion, `adb recents` falls back to the companion's `GLOBAL_ACTION_RECENTS` (needs an updated phone app; older ones return `companion_outdated`). Android does not let an accessibility service stop another app, so `force-stop` and `restart` return `adb_required` there. MCP exposes the same three as `phone_recents`, `phone_force_stop` and `phone_restart_app`, served by the daemon at `POST /agent/device` with `{"command":"recents"|"force_stop"|"restart_app","package":...}`. `adb package` and `adb apps` include the package identifier, localized application label, version name and code, installation times and process state. Use the package identifier to distinguish duplicate labels. `package` also reports the APK paths, installer and signing information. A running process need not be in the foreground.
 
 These queries require authorized ADB. On the primary Android user they temporarily copy the bundled PackageManager reader to the shell's temporary directory and remove it after use. No app is installed. If local policy blocks the reader or the metadata is inconsistent, labels may be null. Check `metadata_warning` or `missing_labels`.
+
+### Share clipboard text
+
+`android-use adb clipboard get` opens a temporary loopback page on the selected phone through ADB reverse. Paste the intended text manually, review it and tap Send. The terminal receives one JSON result (up to 64 KiB). The page never reads the clipboard in the background. Cancel, Ctrl+C or a 90-second deadline ends the transfer. Do not share passwords, codes or private keys. This switches the foreground app and needs an authorized ADB device and a browser. It cannot run unattended or through the accessibility companion alone.
 
 ## Flows
 

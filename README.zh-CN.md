@@ -67,3 +67,7 @@ Agent 技能可通过 `npx skills add leeguooooo/android-use --skill android-use
 通过已授权的 ADB 执行 `android-use adb apps` 列出应用，或用 `android-use adb package com.example.app` 查看单个应用。省略包名时使用守护进程报告的前台应用。结果包含本地化应用名、包名、版本、安装及更新时间和进程状态。请按包名区分同名应用，进程存在不能证明应用在前台。
 
 主用户环境会临时复制内置查询程序到手机，调用 PackageManager 后清理，不安装 APK。设备限制读取时，应用名可能为空，查看 `metadata_warning` 或 `missing_labels`。
+
+## 手动传回剪贴板文字
+
+`android-use adb clipboard get` 通过已授权的 ADB 反向端口，在手机浏览器打开一次性本机页面。请自行粘贴并核对文字，再点确认发送。终端会显示最多 64 KiB 的文字。不要粘贴密码、验证码或私钥。取消、Ctrl+C 或 90 秒超时都会结束传输。不会后台读取剪贴板，仅无障碍连接不可用。

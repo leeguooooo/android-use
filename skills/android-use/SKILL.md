@@ -46,3 +46,5 @@ A development companion supports Wi-Fi control without runtime ADB. Build with `
 ### Identify apps with authorized ADB
 
 Use `android-use adb apps` for localized labels alongside package names, versions, installation times and running state. Use `android-use adb package [PACKAGE]` for APK paths and signing details. This temporarily copies a PackageManager reader to the primary user's device and removes it after use. If a label is unavailable or duplicated, rely on the package ID. Never infer the foreground app from a running process alone.
+
+Only for an explicit user request to share text, `android-use adb clipboard get` opens a one-time local page on the phone. Let the person paste, review and submit it. Never automate the confirmation or request secrets. Requires ADB and changes the foreground app. It times out after 90 seconds.
