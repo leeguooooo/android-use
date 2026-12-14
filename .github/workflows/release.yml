@@ -202,3 +202,29 @@ jobs:
           # A tag pushed with GITHUB_TOKEN starts nothing; dispatch on the tag so
           # every refs/tags/v condition above, including APK signing, applies.
           gh workflow run release.yml --ref "$tag"
+
+  private-cli-update:
+    needs: build
+    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.4.1'
+    runs-on: [self-hosted, build]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,x86_64-pc-windows-gnu,x86_64-unknown-linux-gnu
+      - name: Package host binaries and verify unchanged signed companion
+        env:
+          APK_SHA256: b0778e5c70f55f845e598c6d884523c5b144ccde9b9ab71a10987e9d38e5ea5e
+        run: bash scripts/package-cli-update.sh v0.4.0
+      - name: Publish verified CLI update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "Six read-only MCP tools now report their safety hints. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

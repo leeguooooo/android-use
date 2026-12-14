@@ -355,18 +355,21 @@ impl AndroidHandler {
         Self { client }
     }
     #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
         description = "Read selected Android device status. drivable=false means control is unavailable."
     )]
     async fn phone_status(&self) -> CallToolResult {
         result(self.client.request("/agent/status", None).await)
     }
     #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
         description = "List supported Android controls and input limitations. Focused editable fields support Unicode insertion at the cursor. Password replacement is redacted."
     )]
     async fn phone_capabilities(&self) -> CallToolResult {
         result(self.client.request("/agent/capabilities", None).await)
     }
     #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
         description = "Read Android UI as text. Use each row's index with this read's snapshot for a tap. since returns only changed/added rows plus removed baseline indexes. Missing baseline returns a full tree."
     )]
     async fn phone_elements(
@@ -419,6 +422,7 @@ impl AndroidHandler {
         result(self.client.request("/agent/input",Some(json!({"type":"type","text":params.text,"clear":params.clear.unwrap_or(false)}))).await)
     }
     #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
         description = "Capture Android screenshot on demand. Protected surfaces may be blank; screenshot does not bypass device restrictions."
     )]
     async fn phone_screenshot(&self) -> CallToolResult {
@@ -430,6 +434,7 @@ impl AndroidHandler {
         }
     }
     #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
         description = "List saved Android flows (id, name, app, risk, verified, inputs, last run). Look here before driving an app step by step."
     )]
     async fn phone_flow_list(&self, Parameters(p): Parameters<FlowListParams>) -> CallToolResult {
@@ -443,7 +448,10 @@ impl AndroidHandler {
             Err(e) => result(e),
         }
     }
-    #[tool(description = "Show one flow: its steps, validation result and last run.")]
+    #[tool(
+        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        description = "Show one flow: its steps, validation result and last run."
+    )]
     async fn phone_flow_info(&self, Parameters(p): Parameters<FlowIdParams>) -> CallToolResult {
         match flow_registry() {
             Ok((registry, runs)) => result(crate::flow::info(&registry, runs.as_deref(), &p.id)),
@@ -611,6 +619,18 @@ impl ServerHandler for AndroidHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_tools_have_non_destructive_hints() {
+        let tools = AndroidHandler::tool_router().list_all();
+        for name in ["phone_status", "phone_capabilities", "phone_elements",
+                     "phone_screenshot", "phone_flow_list", "phone_flow_info"] {
+            let item = tools.iter().find(|tool| tool.name == name).unwrap();
+            let hints = item.annotations.as_ref().unwrap();
+            assert_eq!(hints.read_only_hint, Some(true));
+            assert_eq!(hints.destructive_hint, Some(false));
+        }
+    }
+
     #[test]
     fn compact_preserves_indexes_delta_and_focus_without_repeating_geometry() {
         let value = json!({"ok":true,"snapshot":"s","delta":{"removed":[2]},"elements":[{"index":7,"kind":"TextField","label":"日本語 🦊\nline","identifier":"field","value":"hello","focused":true,"visible":true,"rect":[1,2,3,4]}]});
