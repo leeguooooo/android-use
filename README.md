@@ -8,6 +8,14 @@ android-use is a Rust Android automation CLI and MCP server for AI agents, inclu
 
 Two backends use the same CLI/MCP interface: the released ADB backend and an ARM64 accessibility companion in development preview. The companion connects to a paired computer over Wi-Fi TLS.
 
+### Install on the phone without USB
+
+[Download the ARM64 companion APK](https://github.com/leeguooooo/android-use/releases/latest/download/android-use-phone-arm64.apk) or scan the public download code. The code contains no pairing data.
+
+![Companion download](docs/companion-download.svg)
+
+On MIUI or HyperOS, if prompted, temporarily allow your browser to install unknown apps. Disable that permission after installing. Only use the official release. If the computer changes LAN address, run `android-use doctor`. Stop the old daemon, run `android-use pair --host NEW_LAN_IP --replace`, update the phone with the new private pairing and restart the daemon. This rotates the identity and invalidates the old pairing. Keep the command output private.
+
 ## Measured performance
 
 Samsung SM-A155M, Android 16; fixed scripts without a model, measured on 2026-10-13. These are local development measurements unless marked as a release archive.

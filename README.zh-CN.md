@@ -8,6 +8,14 @@ android-use 提供 CLI 和 MCP 接口，供 Claude Code、Codex 和其他 AI Age
 
 已发布的 ADB 后端和开发预览版无障碍后端使用同一套接口。无障碍后端走 Wi-Fi TLS。当前 APK 支持 ARM64；功能已通过本地真机验收，尚未正式发布。
 
+### 手机直接安装
+
+[下载 ARM64 配套 APK](https://github.com/leeguooooo/android-use/releases/latest/download/android-use-phone-arm64.apk)，或用手机扫描下方公开下载码。二维码不含配对信息。
+
+![下载配套应用](docs/companion-download.svg)
+
+小米 MIUI 或 HyperOS 如有提示，可临时允许浏览器安装未知应用，安装后关闭该权限。只使用官方发布包。电脑局域网地址变化后，先运行 `android-use doctor`。停止旧服务，运行 `android-use pair --host 新地址 --replace`，在手机上更新配对信息，再启动服务。旧配对会失效，请勿分享命令输出。
+
 ## 性能与速度
 
 已知步骤可以和等待条件合并成一次调用，减少 Agent 反复读屏、逐步发指令的往返。接口返回可访问节点和紧凑文本，支持增量变化；需要看画面时再取截图。

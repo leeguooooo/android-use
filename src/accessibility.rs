@@ -213,7 +213,75 @@ pub fn load_pairing() -> anyhow::Result<Pairing> {
     pair.validate().map_err(anyhow::Error::msg)?;
     Ok(pair)
 }
+pub const APK_URL: &str = "https://github.com/leeguooooo/android-use/releases/latest/download/android-use-phone-arm64.apk";
+
+/// Hold this across both reading the pairing and serving it.
+pub fn pairing_lock() -> anyhow::Result<std::fs::File> {
+    let dir = crate::backend::data_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("pairing.lock"))?;
+    fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| {
+        anyhow::anyhow!("Pairing is in use. Stop the accessibility daemon before replacing it.")
+    })?;
+    Ok(lock)
+}
+
+pub fn pairing_warning(pair: &Pairing) -> Option<String> {
+    let addr = pair
+        .endpoint
+        .strip_prefix("wss://")?
+        .strip_suffix("/phone")?
+        .parse::<std::net::SocketAddr>()
+        .ok()?;
+    match std::net::UdpSocket::bind((addr.ip(), 0)) {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable => Some(format!(
+            "Paired address {} is not assigned to this computer. Restore the network or stop the daemon, run android-use pair --replace --host NEW_LAN_IP --phone-port {}, then pair the phone again.",addr.ip(),addr.port())),
+        _ => None,
+    }
+}
+
+pub fn tls_paths(pair: &Pairing) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let dir = crate::backend::data_dir()?;
+    let key = dir.join(format!("phone-{}-key.pem", pair.fingerprint));
+    let cert = dir.join(format!("phone-{}-cert.pem", pair.fingerprint));
+    if cert.try_exists()? || key.try_exists()? {
+        return Ok((cert, key));
+    }
+    Ok((dir.join("phone-cert.pem"), dir.join("phone-key.pem")))
+}
+
 pub fn create_pairing(host: &str, port: u16) -> anyhow::Result<Pairing> {
+    pair_device(host, port, false)
+}
+
+pub fn pair_device(host: &str, port: u16, replace: bool) -> anyhow::Result<Pairing> {
+    let _lock = pairing_lock()?;
+    let old = if pairing_path()?.try_exists()? {
+        anyhow::ensure!(replace,"Already paired. Use pair --replace --host NEW_LAN_IP to rotate the pairing and reconnect the phone.");
+        let pair = load_pairing()?;
+        let dir = crate::backend::data_dir()?.join("locks");
+        std::fs::create_dir_all(&dir)?;
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(format!(
+                "{:x}.lock",
+                Sha256::digest(pair.device_id.as_bytes())
+            )))?;
+        fs2::FileExt::try_lock_exclusive(&lock)
+            .map_err(|_| anyhow::anyhow!("Stop the running daemon before replacing its pairing"))?;
+        Some((pair, lock))
+    } else {
+        None
+    };
+    anyhow::ensure!(port != 0, "Specify a non-zero phone port");
     let ip: std::net::IpAddr = host.parse()?;
     anyhow::ensure!(
         !ip.is_unspecified() && !ip.is_multicast(),
@@ -235,12 +303,24 @@ pub fn create_pairing(host: &str, port: u16) -> anyhow::Result<Pairing> {
         certificate: STANDARD.encode(cert.cert.der()),
         fingerprint: format!("{:x}", Sha256::digest(cert.cert.der())),
     };
-    private_write(&dir.join("phone-cert.pem"), cert.cert.pem().as_bytes())?;
+    pair.validate().map_err(anyhow::Error::msg)?;
+    // Stage a complete, independent generation before the atomic pairing switch.
     private_write(
-        &dir.join("phone-key.pem"),
+        &dir.join(format!("phone-{}-cert.pem", pair.fingerprint)),
+        cert.cert.pem().as_bytes(),
+    )?;
+    private_write(
+        &dir.join(format!("phone-{}-key.pem", pair.fingerprint)),
         cert.key_pair.serialize_pem().as_bytes(),
     )?;
     private_write(&pairing_path()?, &serde_json::to_vec(&pair)?)?;
+    if let Some((previous, _)) = old {
+        if let Ok((cert, key)) = tls_paths(&previous) {
+            for path in [cert, key] {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
     Ok(pair)
 }
 fn private_write(path: &Path, contents: &[u8]) -> anyhow::Result<()> {

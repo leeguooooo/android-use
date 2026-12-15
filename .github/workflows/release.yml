@@ -205,7 +205,7 @@ jobs:
 
   private-cli-update:
     needs: build
-    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.5.0'
+    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.6.0'
     runs-on: [self-hosted, build]
     timeout-minutes: 60
     permissions:
@@ -231,5 +231,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "The new adb clipboard get command opens a one-time foreground paste page. Review and confirm on the phone. No background clipboard access. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
+          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "Detect stale pairing addresses with doctor. Stop the daemon before using pair --replace, then reconnect the phone with the new pairing. The README includes a public APK download QR code. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

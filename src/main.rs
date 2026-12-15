@@ -31,6 +31,9 @@ struct Cli {
 enum Commands {
     /// Create a private TLS pairing for the computer's LAN IP. Displays secret pairing text.
     Pair {
+        /// Rotate an existing pairing after the daemon stops. Pair the phone again.
+        #[arg(long)]
+        replace: bool,
         #[arg(long)]
         host: String,
         #[arg(long, default_value_t = 44323)]
@@ -611,9 +614,19 @@ fn doctor_report(devices: Vec<Value>, adb_error: Option<String>, daemon: Option<
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Commands::Pair { host, phone_port } => {
-            anyhow::ensure!(!accessibility::pairing_path()?.exists(), "Already paired; move private pairing.json aside explicitly before replacing this device's pairing");
-            let pair = accessibility::create_pairing(&host, phone_port)?;
+        Commands::Pair {
+            host,
+            phone_port,
+            replace,
+        } => {
+            let pair = accessibility::pair_device(&host, phone_port, replace)?;
+            eprintln!(
+                "Companion APK (public download only): {}",
+                accessibility::APK_URL
+            );
+            if let Some(warning) = accessibility::pairing_warning(&pair) {
+                eprintln!("{warning}");
+            }
             println!("{}", serde_json::to_string(&pair)?);
         }
         Commands::InstallApp { serial, apk } => {
@@ -726,7 +739,14 @@ async fn main() -> anyhow::Result<()> {
                 .ok(),
                 None => None,
             };
-            println!("{}", doctor_report(devices, adb_error, daemon));
+            let mut report = doctor_report(devices, adb_error, daemon);
+            report["companion_apk"] = json!(accessibility::APK_URL);
+            if let Ok(pair) = accessibility::load_pairing() {
+                if let Some(warning) = accessibility::pairing_warning(&pair) {
+                    report["pairing_warning"] = json!(warning);
+                }
+            }
+            println!("{report}");
         }
         Commands::Connect {
             serial,
@@ -861,6 +881,9 @@ async fn main() -> anyhow::Result<()> {
             accessibility,
             listen,
         } => {
+            let _pairing_guard = accessibility
+                .then(accessibility::pairing_lock)
+                .transpose()?;
             let pairing = if accessibility {
                 Some(accessibility::load_pairing()?)
             } else {
@@ -893,12 +916,12 @@ async fn main() -> anyhow::Result<()> {
             let token = device_token(&dir, &serial)?;
             let mut phone_server = None;
             let mut device = if let Some(pair) = pairing {
+                if let Some(warning) = accessibility::pairing_warning(&pair) {
+                    eprintln!("{warning}");
+                }
+                let (cert, key) = accessibility::tls_paths(&pair)?;
                 let bridge = accessibility::Bridge::new(pair);
-                let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(
-                    dir.join("phone-cert.pem"),
-                    dir.join("phone-key.pem"),
-                )
-                .await?;
+                let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
                 let listener = std::net::TcpListener::bind(listen)?;
                 listener.set_nonblocking(true)?;
                 let api = bridge.router();

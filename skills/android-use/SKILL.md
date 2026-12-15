@@ -48,3 +48,7 @@ A development companion supports Wi-Fi control without runtime ADB. Build with `
 Use `android-use adb apps` for localized labels alongside package names, versions, installation times and running state. Use `android-use adb package [PACKAGE]` for APK paths and signing details. This temporarily copies a PackageManager reader to the primary user's device and removes it after use. If a label is unavailable or duplicated, rely on the package ID. Never infer the foreground app from a running process alone.
 
 Only for an explicit user request to share text, `android-use adb clipboard get` opens a one-time local page on the phone. Let the person paste, review and submit it. Never automate the confirmation or request secrets. Requires ADB and changes the foreground app. It times out after 90 seconds.
+
+### Wi-Fi pairing recovery
+
+The [official signed ARM64 APK](https://github.com/leeguooooo/android-use/releases/latest/download/android-use-phone-arm64.apk) can be downloaded on the phone. The README QR code contains only that public URL. Check `android-use doctor` for `pairing_warning` after changing networks. If the old address cannot be restored, stop the accessibility service on the computer and explicitly run `android-use pair --replace --host NEW_LAN_IP`. Reconnect using the new private pairing on the phone. Never paste the pairing output into chat.
