@@ -610,6 +610,37 @@ fn doctor_report(devices: Vec<Value>, adb_error: Option<String>, daemon: Option<
     );
     report
 }
+const LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/leeguooooo/android-use/releases/latest";
+/// First non-empty of GH_TOKEN, GITHUB_TOKEN. Never printed or logged.
+fn github_token(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["GH_TOKEN", "GITHUB_TOKEN"]
+        .into_iter()
+        .filter_map(var)
+        .map(|token| token.trim().to_string())
+        .find(|token| !token.is_empty())
+}
+/// Fetch the latest release, authenticated when a token is set. A 401 or 403
+/// (stale or under-scoped token) is retried once without the token.
+async fn latest_release(
+    client: &reqwest::Client,
+    url: &str,
+    token: Option<&str>,
+) -> anyhow::Result<Value> {
+    if let Some(token) = token {
+        let response = client.get(url).bearer_auth(token).send().await?;
+        if !matches!(response.status().as_u16(), 401 | 403) {
+            return Ok(response.error_for_status()?.json().await?);
+        }
+    }
+    Ok(client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -642,13 +673,8 @@ async fn main() -> anyhow::Result<()> {
                 .timeout(std::time::Duration::from_secs(20))
                 .user_agent("android-use")
                 .build()?;
-            let release: Value = client
-                .get("https://api.github.com/repos/leeguooooo/android-use/releases/latest")
-                .send()
-                .await?
-                .error_for_status()?
-                .json()
-                .await?;
+            let token = github_token(|key| std::env::var(key).ok());
+            let release = latest_release(&client, LATEST_RELEASE_URL, token.as_deref()).await?;
             let tag = release["tag_name"]
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("Release tag missing"))?;
@@ -1292,6 +1318,70 @@ mod tests {
         let report = doctor_report(devices, None, Some(status));
         assert_eq!(report["daemon"]["connected"], true);
         assert!(report.get("adb_only_unavailable").is_none());
+    }
+    #[test]
+    fn github_token_prefers_first_non_empty() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(github_token(env(&[])), None);
+        assert_eq!(
+            github_token(env(&[("GH_TOKEN", "a"), ("GITHUB_TOKEN", "b")])),
+            Some("a".into())
+        );
+        assert_eq!(
+            github_token(env(&[("GH_TOKEN", " "), ("GITHUB_TOKEN", "b")])),
+            Some("b".into())
+        );
+    }
+    /// Serves a release; answers 401 to the "stale" token. Records each request's Authorization.
+    async fn release_server() -> (String, Arc<std::sync::Mutex<Vec<Option<String>>>>) {
+        use axum::{http::HeaderMap, http::StatusCode, routing::get, Json, Router};
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/latest",
+            get(move |headers: HeaderMap| {
+                let log = log.clone();
+                async move {
+                    let auth = headers
+                        .get("authorization")
+                        .map(|v| v.to_str().unwrap().to_string());
+                    log.lock().unwrap().push(auth.clone());
+                    if auth.as_deref() == Some("Bearer stale") {
+                        return Err(StatusCode::UNAUTHORIZED);
+                    }
+                    Ok(Json(json!({"tag_name":"v9.9.9"})))
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/latest"), seen)
+    }
+    #[tokio::test]
+    async fn latest_release_sends_token_and_retries_anonymously_on_401() {
+        let client = reqwest::Client::new();
+        let (url, seen) = release_server().await;
+        let release = latest_release(&client, &url, Some("good")).await.unwrap();
+        assert_eq!(release["tag_name"], "v9.9.9");
+        assert_eq!(*seen.lock().unwrap(), vec![Some("Bearer good".to_string())]);
+        seen.lock().unwrap().clear();
+        let release = latest_release(&client, &url, Some("stale")).await.unwrap();
+        assert_eq!(release["tag_name"], "v9.9.9");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some("Bearer stale".to_string()), None]
+        );
+        seen.lock().unwrap().clear();
+        latest_release(&client, &url, None).await.unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![None]);
     }
     #[test]
     fn doctor_treats_unreachable_daemon_as_disconnected() {
