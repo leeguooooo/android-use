@@ -205,7 +205,7 @@ jobs:
 
   private-cli-update:
     needs: build
-    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.6.1'
+    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.6.2'
     runs-on: [self-hosted, build]
     timeout-minutes: 60
     permissions:
@@ -231,5 +231,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "upgrade and upgrade --check authenticate to the GitHub API with GH_TOKEN or GITHUB_TOKEN when set, and retry anonymously if the token is rejected. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
+          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "All MCP tools now carry read-only, destructive and open-world hints, so MCP hosts can tell which calls change the phone. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
