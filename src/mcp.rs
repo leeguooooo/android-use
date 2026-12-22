@@ -388,12 +388,14 @@ impl AndroidHandler {
         result(self.client.request(&path, None).await)
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Execute 1..32 Android actions in order. All syntax is validated first; stop on first failure. Coordinates are normalized 0..1; positive scroll dy reveals content below. type inserts at the focused selection; clear:true replaces the field. wait_for confirms an app or element without mutation. launch_app needs a package name. Read results: outcome=unknown forbids replay; completed counts acknowledged actions. Applied actions stay applied if observation fails."
     )]
     async fn phone_actions(&self, Parameters(params): Parameters<ActionsParams>) -> CallToolResult {
         result(self.client.request("/agent/actions",Some(json!({"steps":params.steps,"observe":params.observe.unwrap_or(true),"settle_ms":params.settle_ms.unwrap_or(1500)}))).await)
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Run known Android steps in one call, using wait_for after screen changes. Alias of phone_actions; never replay a partial or unknown result."
     )]
     async fn phone_run_steps(
@@ -403,6 +405,7 @@ impl AndroidHandler {
         self.phone_actions(Parameters(params)).await
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Tap normalized Android screen coordinates, then observe. Prefer snapshot-bound element taps through phone_actions."
     )]
     async fn phone_tap(&self, Parameters(params): Parameters<TapParams>) -> CallToolResult {
@@ -416,6 +419,7 @@ impl AndroidHandler {
         )
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Type Unicode into exactly one focused native Android text field. Default inserts at the current selection; clear:true replaces the whole field. Password replacement uses clear:true and never returns the secret. WebView fields need editable accessibility support. Never replay after an unknown outcome."
     )]
     async fn phone_type(&self, Parameters(params): Parameters<TypeParams>) -> CallToolResult {
@@ -459,6 +463,7 @@ impl AndroidHandler {
         }
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Run a saved flow step by step. Each step is one batch; never retried. dry_run validates without the device. from_step/to_step run a slice (1-based). On failure the result names the step, error, retry_safe, visible labels and paths of failure-elements.json / failure.png; never rerun from the top when applied_actions>0. Every run writes events.jsonl (epoch ms per step start/end) in its run dir. side_effect flows need confirm=true."
     )]
     async fn phone_flow_run(&self, Parameters(p): Parameters<FlowRunParams>) -> CallToolResult {
@@ -503,6 +508,7 @@ impl AndroidHandler {
         result(value)
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         description = "Turn the steps this session applied into a flow v1 draft (typed text becomes text1.. inputs and is not recorded; index taps become label taps). save_as writes it. reset=true starts a fresh recording. Fix its todo list, run it once, then publish."
     )]
     async fn phone_flow_draft(&self, Parameters(p): Parameters<FlowDraftParams>) -> CallToolResult {
@@ -520,6 +526,7 @@ impl AndroidHandler {
         ))
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true),
         description = "Sync the local flow registry (git pull when it is a checkout, or clone ANDROID_USE_FLOWS_REPO) and re-index."
     )]
     async fn phone_flow_update(&self) -> CallToolResult {
@@ -529,6 +536,7 @@ impl AndroidHandler {
         }
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         description = "Summarize a flow's last run (failed step, error, artifacts). With note and confirm=true, file a report in the registry's reports/ directory. Ask the user first."
     )]
     async fn phone_flow_report(
@@ -547,6 +555,7 @@ impl AndroidHandler {
         }
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         description = "Save a validated flow file into the local registry under id. Needs confirm=true after the user agreed; unverified flows (no verified_on) need allow_unverified=true."
     )]
     async fn phone_flow_publish(
@@ -565,6 +574,7 @@ impl AndroidHandler {
         }
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true),
         description = "Open the Android recent apps screen (app switcher). Works on the ADB backend (KEYCODE_APP_SWITCH) and the accessibility backend (GLOBAL_ACTION_RECENTS). Never replay an unknown outcome."
     )]
     async fn phone_recents(&self) -> CallToolResult {
@@ -575,6 +585,7 @@ impl AndroidHandler {
         )
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Force-stop an Android app by package name (am force-stop). Requires the ADB backend; the accessibility backend returns adb_required without sending anything."
     )]
     async fn phone_force_stop(&self, Parameters(p): Parameters<PackageParams>) -> CallToolResult {
@@ -588,6 +599,7 @@ impl AndroidHandler {
         )
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         description = "Force-stop an Android app, then start its launcher activity again, to test kill-and-recover. Requires the ADB backend; the accessibility backend returns adb_required without sending anything."
     )]
     async fn phone_restart_app(&self, Parameters(p): Parameters<PackageParams>) -> CallToolResult {
@@ -601,6 +613,7 @@ impl AndroidHandler {
         )
     }
     #[tool(
+        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
         description = "Release this MCP session's Android device lease so another agent or CLI caller can control it."
     )]
     async fn phone_release(&self) -> CallToolResult {
@@ -628,6 +641,14 @@ mod tests {
             let hints = item.annotations.as_ref().unwrap();
             assert_eq!(hints.read_only_hint, Some(true));
             assert_eq!(hints.destructive_hint, Some(false));
+        }
+    }
+
+    #[test]
+    fn every_tool_declares_all_hints() {
+        for tool in AndroidHandler::tool_router().list_all() {
+            let hints = tool.annotations.as_ref().unwrap_or_else(|| panic!("{} has no hints", tool.name));
+            assert!(hints.read_only_hint.is_some() && hints.destructive_hint.is_some() && hints.open_world_hint.is_some(), "{}", tool.name);
         }
     }
 
