@@ -8,6 +8,8 @@ android-use is a Rust Android automation CLI and MCP server for AI agents, inclu
 
 Two backends use the same CLI/MCP interface: the released ADB backend and an ARM64 accessibility companion in development preview. The companion connects to a paired computer over Wi-Fi TLS.
 
+**Choose a connection.** If ADB already sees your phone, go to [ADB setup](#install-the-released-adb-backend). To try Wi-Fi pairing on an ARM64 phone, use the preview APK below.
+
 ### Install on the phone without USB
 
 [Download the ARM64 companion APK](https://github.com/leeguooooo/android-use/releases/latest/download/android-use-phone-arm64.apk) or scan the public download code. The code contains no pairing data.

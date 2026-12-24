@@ -6,7 +6,9 @@
 
 android-use 提供 CLI 和 MCP 接口，供 Claude Code、Codex 和其他 AI Agent 读取屏幕、点击、输入、滑动、启动应用和检查结果。Rust 处理控制协议与连接，无障碍后端通过 JNI 调用 Android API。
 
-已发布的 ADB 后端和开发预览版无障碍后端使用同一套接口。无障碍后端走 Wi-Fi TLS。当前 APK 支持 ARM64；功能已通过本地真机验收，尚未正式发布。
+已发布的 ADB 后端和开发预览版无障碍后端使用同一套接口。无障碍后端走 Wi-Fi TLS。ARM64 APK 已随 [GitHub Release](https://github.com/leeguooooo/android-use/releases/latest) 提供下载，无障碍后端仍处于开发预览阶段。
+
+**怎么选**　已有 ADB 环境，直接看[安装与接入](#安装与接入)。想在 ARM64 手机上试用 Wi-Fi 配对，再下载下方的预览版 APK。
 
 ### 手机直接安装
 
