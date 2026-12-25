@@ -168,7 +168,7 @@ The Rust shared control runtime and snapshot/progress helpers reuse iphone-use s
 
 Run `~/.local/bin/heavy-cargo test --workspace` when available, otherwise `cargo test --workspace`. Check installers with `sh scripts/test-install.sh`; check synchronized source with `python3 scripts/verify-shared.py`. Developer adapter builds require Android SDK 36 and build tools 36.0.0. CI rebuilds the adapter and verifies its source/DEX manifest before releasing binaries. See [third-party notices](THIRD-PARTY-NOTICES.md).
 
-License: [PolyForm Shield 1.0.0](LICENSE), matching the shared iphone-use code. Third-party UIAutomator components retain their upstream licenses.
+License: [PolyForm Shield 1.0.0](LICENSE), matching the shared iphone-use code. Third-party UIAutomator components retain their upstream licenses. See [licensing scope](LICENSING.md).
 
 ## Accessibility companion (development)
 
