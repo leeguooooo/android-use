@@ -157,6 +157,7 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           test "$TAG" = "v$version"
+          sh scripts/release-assets.sh dist
           gh release create "$TAG" dist/* --verify-tag --draft --title "android-use $version" --generate-notes
           gh release edit "$TAG" --draft=false --latest
 
