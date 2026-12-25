@@ -206,7 +206,7 @@ jobs:
 
   private-cli-update:
     needs: build
-    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && github.ref == 'refs/tags/v0.6.2'
+    if: github.repository == 'leeguooooo/android-use' && vars.USE_HOSTED_RUNNERS != 'true' && startsWith(github.ref, 'refs/tags/v')
     runs-on: [self-hosted, build]
     timeout-minutes: 60
     permissions:
@@ -219,11 +219,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-apple-darwin,x86_64-pc-windows-gnu,x86_64-unknown-linux-gnu
+      - name: Verify release tag
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
       - name: Verify embedded package reader against Java source
         run: |
           export PATH="/opt/homebrew/opt/openjdk@17/bin:$PATH"
           sh tools/package-info/build.sh
           git diff --exit-code -- tools/package-info/package-info.dex
+      # Fails when phone inputs changed since v0.4.0: sign a new APK, then update the tag and hash here.
       - name: Package host binaries and verify unchanged signed companion
         env:
           APK_SHA256: b0778e5c70f55f845e598c6d884523c5b144ccde9b9ab71a10987e9d38e5ea5e
@@ -232,5 +235,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --notes "All MCP tools now carry read-only, destructive and open-world hints, so MCP hosts can tell which calls change the phone. The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
+          gh release create "$GITHUB_REF_NAME" release-cli/* --verify-tag --draft --title "android-use ${GITHUB_REF_NAME#v}" --generate-notes --notes "The signed phone APK is unchanged from v0.4.0. The Windows CLI is cross-built with MinGW."
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
