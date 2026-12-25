@@ -37,7 +37,6 @@ for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu x86
   esac
   COPYFILE_DISABLE=1 tar -czf "release-cli/android-use-$platform.tar.gz" LICENSE THIRD-PARTY-NOTICES.md -C "$dir" "$bin"
 done
+sh scripts/release-assets.sh release-cli
 cd release-cli
-for file in *.tar.gz *.apk; do shasum -a 256 "$file" > "$file.sha256"; done
-cat *.sha256 > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
