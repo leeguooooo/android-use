@@ -16,6 +16,8 @@ Two backends use the same CLI/MCP interface: the released ADB backend and an ARM
 
 ![Companion download](docs/companion-download.svg)
 
+Run `android-use pair --download-qr` in a separate terminal to show just the public APK link and QR code. This works before pairing and leaves existing pairings untouched. Keep the private JSON from `pair --host` off camera.
+
 On MIUI or HyperOS, if prompted, temporarily allow your browser to install unknown apps. Disable that permission after installing. Only use the official release. If the computer changes LAN address, run `android-use doctor`. Stop the old daemon, run `android-use pair --host NEW_LAN_IP --replace`, update the phone with the new private pairing and restart the daemon. This rotates the identity and invalidates the old pairing. Keep the command output private.
 
 ## Measured performance

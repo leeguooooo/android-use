@@ -16,6 +16,8 @@ android-use 提供 CLI 和 MCP 接口，供 Claude Code、Codex 和其他 AI Age
 
 ![下载配套应用](docs/companion-download.svg)
 
+也可以在单独的终端运行 `android-use pair --download-qr`，只显示公开的 APK 链接和二维码。无需先配对，已有配对不会改变。请勿拍摄 `pair --host` 输出的私密 JSON。
+
 小米 MIUI 或 HyperOS 如有提示，可临时允许浏览器安装未知应用，安装后关闭该权限。只使用官方发布包。电脑局域网地址变化后，先运行 `android-use doctor`。停止旧服务，运行 `android-use pair --host 新地址 --replace`，在手机上更新配对信息，再启动服务。旧配对会失效，请勿分享命令输出。
 
 ## 性能与速度

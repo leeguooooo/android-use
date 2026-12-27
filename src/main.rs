@@ -34,8 +34,11 @@ enum Commands {
         /// Rotate an existing pairing after the daemon stops. Pair the phone again.
         #[arg(long)]
         replace: bool,
-        #[arg(long)]
-        host: String,
+        /// Display only the public APK download QR. Does not create or read a pairing.
+        #[arg(long, conflicts_with_all = ["host", "replace", "phone_port"])]
+        download_qr: bool,
+        #[arg(long, required_unless_present = "download_qr")]
+        host: Option<String>,
         #[arg(long, default_value_t = 44323)]
         phone_port: u16,
     },
@@ -650,15 +653,35 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Commands::Pair {
+            download_qr: true, ..
+        } => {
+            use std::io::IsTerminal;
+            println!("Public ARM64 companion download only");
+            println!("{}", accessibility::APK_URL);
+            let color = std::io::stdout().is_terminal()
+                && std::env::var_os("NO_COLOR").is_none()
+                && std::env::var("TERM").as_deref() != Ok("dumb");
+            for line in include_str!("companion-download.txt").lines() {
+                if color {
+                    println!("\x1b[97;40m{line}\x1b[0m");
+                } else {
+                    println!("{line}");
+                }
+            }
+        }
+        Commands::Pair {
+            download_qr: false,
             host,
             phone_port,
             replace,
         } => {
+            let host = host.ok_or_else(|| anyhow::anyhow!("Specify --host or --download-qr"))?;
             let pair = accessibility::pair_device(&host, phone_port, replace)?;
             eprintln!(
                 "Companion APK (public download only): {}",
                 accessibility::APK_URL
             );
+            eprintln!("For a public download code, run android-use pair --download-qr in a separate terminal. Keep pairing JSON private.");
             if let Some(warning) = accessibility::pairing_warning(&pair) {
                 eprintln!("{warning}");
             }
