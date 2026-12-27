@@ -43,9 +43,29 @@ unset ANDROID_USE_TAG
 sh "$repo/install.sh"
 export ANDROID_USE_TAG=v0.1.0
 printf 'old binary\n' > "$ANDROID_USE_INSTALL_DIR/android-use"
+reject_install() {
+    if sh "$repo/install.sh" > "$android_install_tmp/log" 2>&1; then
+        echo "Installer accepted $1" >&2; exit 1
+    fi
+    grep -qi checksum "$android_install_tmp/log"
+    test "$(cat "$ANDROID_USE_INSTALL_DIR/android-use")" = 'old binary'
+}
+cp "$android_install_tmp/archive.sha256" "$android_install_tmp/good"
 printf 'invalid checksum\n' > "$android_install_tmp/archive.sha256"
-if sh "$repo/install.sh" > /dev/null 2>&1; then
-    echo 'Installer accepted a bad checksum' >&2; exit 1
-fi
-test "$(cat "$ANDROID_USE_INSTALL_DIR/android-use")" = 'old binary'
-echo 'Android installer: valid archive installs; checksum failure preserves existing binary.'
+reject_install 'a malformed checksum'
+: > "$android_install_tmp/archive.sha256"
+reject_install 'an empty checksum'
+cat "$android_install_tmp/good" "$android_install_tmp/good" > "$android_install_tmp/archive.sha256"
+reject_install 'multiple checksums'
+cp "$android_install_tmp/good" "$android_install_tmp/archive.sha256"
+cat > "$android_install_tmp/mock/sha256sum" <<'SH'
+#!/bin/sh
+cat "$ANDROID_INSTALL_FIXTURE/good"
+exit 1
+SH
+chmod +x "$android_install_tmp/mock/sha256sum"
+reject_install 'a verifier that returned failure'
+rm "$android_install_tmp/mock/sha256sum"
+printf x >> "$android_install_tmp/archive.tar.gz"
+reject_install 'a modified archive'
+echo 'Android installer: valid archives install and checksum failures preserve the existing binary.'
