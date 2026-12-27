@@ -18,10 +18,19 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 curl -fLsS "$base/$asset" -o "$work/$asset"
 curl -fLsS "$base/$asset.sha256" -o "$work/$asset.sha256"
-expected=$(awk 'NR == 1 {print $1}' "$work/$asset.sha256")
-if command -v sha256sum >/dev/null 2>&1; then actual=$(sha256sum "$work/$asset" | awk '{print $1}');
-else actual=$(shasum -a 256 "$work/$asset" | awk '{print $1}'); fi
-if [ "$expected" != "$actual" ]; then echo 'Android archive checksum mismatch' >&2; exit 1; fi
+fail_checksum() { echo "Android archive checksum: $1" >&2; exit 1; }
+expected=$(awk 'NR == 1 {print tolower($1)} NR > 1 && NF {exit 1}' "$work/$asset.sha256") || fail_checksum 'invalid checksum file'
+[ "${#expected}" -eq 64 ] || fail_checksum 'expected one SHA-256 digest'
+case "$expected" in *[!0-9a-f]*) fail_checksum 'invalid SHA-256 digest' ;; esac
+# Capture the verifier's own exit status, even on shells without pipefail.
+if command -v sha256sum >/dev/null 2>&1; then
+    result=$(sha256sum "$work/$asset") || fail_checksum 'sha256sum failed'
+elif command -v shasum >/dev/null 2>&1; then
+    result=$(shasum -a 256 "$work/$asset") || fail_checksum 'shasum failed'
+else
+    fail_checksum 'install sha256sum or shasum'
+fi
+[ "${result%% *}" = "$expected" ] || fail_checksum 'mismatch'
 mkdir "$work/unpacked"
 tar -xzf "$work/$asset" -C "$work/unpacked"
 version_output=$("$work/unpacked/android-use" --version)
