@@ -52,6 +52,8 @@ android-use elements
 {"mcpServers":{"android-use":{"command":"android-use","args":["mcp"]}}}
 ```
 
+只想盯着屏幕看时，用 `android-use elements --observe`。它不占用控制权，其他会话可以同时操作这台手机，返回里带 `observed:true`。0.6.3 及更早的 daemon 会忽略这个选项，不带该字段，并照常占用控制权。
+
 Agent 技能可通过 `npx skills add leeguooooo/android-use --skill android-use` 安装。先读 `phone_status`，确认 `drivable:true` 后操作；已知步骤尽量用一个 `phone_run_steps` 批次。
 
 ## 常见问题

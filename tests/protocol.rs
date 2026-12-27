@@ -183,6 +183,31 @@ async fn http_auth_lease_stale_snapshot_and_cli_work_end_to_end() {
         .await
         .unwrap();
     assert_eq!(screen["elements"][0]["index"], 0);
+    // A watcher reads while agent-a holds the lease and does not take it.
+    let watched: Value = client
+        .get(format!("{url}/agent/elements?observe=true"))
+        .bearer_auth("fixture-token")
+        .header("X-Phone-Owner", "watcher")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(watched["observed"], true);
+    // Apart from that mark it is the same reply as an ordinary read.
+    let mut plain = watched.clone();
+    plain.as_object_mut().unwrap().remove("observed");
+    assert_eq!(plain, screen);
+    assert_eq!(
+        client
+            .get(format!("{url}/agent/elements?observe=true"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
     assert_eq!(
         client
             .post(format!("{url}/agent/input"))
