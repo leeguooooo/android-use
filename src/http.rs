@@ -185,6 +185,28 @@ async fn caps<B: DeviceBackend>(
 #[derive(Deserialize)]
 struct ElementsQuery {
     since: Option<String>,
+    #[serde(default)]
+    observe: bool,
+}
+/// One full read for a watcher. Leaves the lease, snapshot history and progress alone.
+/// Same fields as Controller::elements without `since`.
+async fn observe<B: DeviceBackend>(backend: &mut B) -> Result<Value, Failure> {
+    let screen = backend.read().await?;
+    let snapshot = screen.snapshot()?;
+    let rows: Vec<Value> = screen
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let mut row = serde_json::to_value(row).expect("element serialization");
+            row["index"] = json!(index);
+            row
+        })
+        .collect();
+    Ok(
+        json!({"ok":true,"observed":true,"snapshot":snapshot,"device":screen.device,"app":screen.app,
+        "screen":{"width":screen.width,"height":screen.height,"coordinate_space":"device","input_coordinates":"normalized"},"elements":rows}),
+    )
 }
 async fn elements<B: DeviceBackend>(
     State(state): State<ApiState<B>>,
@@ -196,6 +218,16 @@ async fn elements<B: DeviceBackend>(
         Err(e) => return failure(e),
     };
     let mut session = state.session.lock().await;
+    if query.observe {
+        // A watcher must not take the phone from, or be refused by, the session using it.
+        return match observe(&mut session.control.backend).await {
+            Ok(mut v) => {
+                crate::tools::annotate_sparse_tree(&mut v);
+                Json(v).into_response()
+            }
+            Err(e) => failure(e),
+        };
+    }
     if let Err(e) = session.acquire(&owner) {
         return failure(e);
     }

@@ -74,6 +74,8 @@ android-use disconnect
 
 `release` gives up the caller's lease; `disconnect` shuts down that connection and removes its runner and ADB forward. Reconnecting restarts an unhealthy connection after its owner releases it. MCP authorization stays valid when the same phone reconnects. Each phone has a process lock and each caller has an expiring lease. A different active owner cannot be displaced.
 
+`android-use elements --observe` reads the screen without taking the lease, so a watcher can follow a phone that another session is using. The reply has `observed:true`. A daemon from 0.6.3 or earlier ignores the option, omits that field and takes the lease as usual.
+
 `android-use act --help` lists every action and its fields, and `phone_capabilities` carries the same data as `action_schema`. A rejected action names the unknown type, the missing or unexpected field, or the batch step at fault.
 
 When an app draws on a canvas (Unity, Flutter games), `elements` adds `canvas_rendered:true` and a `hint`. The check is a heuristic: at most one named element outside the status and navigation bars. `android-use screenshot out.png --max-width 720 --crop 0,0.5,1,0.5` returns a smaller PNG; there is no OCR.

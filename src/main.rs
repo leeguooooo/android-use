@@ -86,6 +86,10 @@ enum Commands {
     Elements {
         #[arg(long)]
         since: Option<String>,
+        /// Read without taking the device lease, for watching while another session works.
+        /// The reply has observed:true; an older daemon omits it and takes the lease.
+        #[arg(long, conflicts_with = "since")]
+        observe: bool,
     },
     /// Execute one action JSON or a batch JSON containing steps.
     #[command(after_help = android_use::tools::ACT_HELP)]
@@ -1129,8 +1133,10 @@ async fn main() -> anyhow::Result<()> {
                 Commands::Capabilities => {
                     print_result(client.request("/agent/capabilities", None).await)?
                 }
-                Commands::Elements { since } => {
-                    let path = if let Some(id) = since {
+                Commands::Elements { since, observe } => {
+                    let path = if observe {
+                        "/agent/elements?observe=true".into()
+                    } else if let Some(id) = since {
                         if !id
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
