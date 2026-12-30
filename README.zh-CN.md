@@ -58,6 +58,24 @@ android-use elements
 
 Agent 技能可通过 `npx skills add leeguooooo/android-use --skill android-use` 安装。先读 `phone_status`，确认 `drivable:true` 后操作；已知步骤尽量用一个 `phone_run_steps` 批次。
 
+## 同时管理多台手机
+
+每台手机用独立的实例名和端口。命名实例保留原来的默认连接，前台运行的 `serve` 也支持这两个参数。
+
+```sh
+android-use doctor
+android-use connect --serial SERIAL_A --instance pixel --port 44324
+android-use connect --serial SERIAL_B --instance tablet --port 44325
+android-use instances
+android-use status --instance pixel
+```
+
+连接配置有变化时重启 MCP。用 `phone_instances` 查询已配置的守护进程，不占控制权。尚未启动服务的本机设备用 `doctor` 查。`available:true` 仅表示服务有响应。操作前还要核对设备、`drivable`、`owner`、`human_handoff` 和 `released`。旧版本缺少的信息显示为 null。
+
+每次操作都要带上同一个实例名。旁观可向 `phone_elements` 传 `{"instance":"pixel","observe":true}`，结束操作时向 `phone_release` 传 `{"instance":"pixel"}`。省略实例名只会使用默认连接。名称错误时直接拒绝。要停止指定服务，用 `android-use disconnect --instance pixel`。
+
+跨电脑时，在远端 `lab` 启动实例，保持服务只监听回环地址。本机执行 `ssh -N -L 127.0.0.1:45324:127.0.0.1:44324 lab`。用安全通道将远端 `~/.android-use/instances/pixel.json` 复制到本机私有目录 `~/.android-use/instances/lab/pixel.json`，只把文件中的 `url` 改为 `http://127.0.0.1:45324`。文件含设备令牌，只允许本人读写（Unix 权限 600），不要发到聊天或提交到仓库。主机名和实例名用 1 到 64 个英文字母、数字、下划线或连字符。重启 MCP 后，每次传 `instance:"lab/pixel"`。远端流程跳过本机 ADB 预检，显式请求本机预检、日志采集或录屏会被拒绝。
+
 ## 常见问题
 
 ### 无障碍后端怎么连接？
@@ -85,3 +103,11 @@ Agent 技能可通过 `npx skills add leeguooooo/android-use --skill android-use
 ## 手动传回剪贴板文字
 
 `android-use adb clipboard get` 通过已授权的 ADB 反向端口，在手机浏览器打开一次性本机页面。请自行粘贴并核对文字，再点确认发送。终端会显示最多 64 KiB 的文字。不要粘贴密码、验证码或私钥。取消、Ctrl+C 或 90 秒超时都会结束传输。不会后台读取剪贴板，仅无障碍连接不可用。
+
+### 怎么旁观或人工接管一台手机？
+
+给 `phone_elements` 或 `phone_screenshot` 传 `observe:true`，可以看完整元素树或 PNG 截图，不会占用设备、续租或改动快照历史。对应的接口是 `GET /agent/observe/elements` 和 `GET /agent/observe/screenshot`。旧守护进程返回 404 时，请先升级。改用普通读取可能占用设备。
+
+用户明确要求接管时，调用 `phone_mode`，传目标 `instance` 和 `{"mode":"human","confirm":true}`。等当前批次执行完、接管成功后再操作手机。守护进程会清除原租约，拒绝所有会话的自动输入，包括发起接管的会话。状态会显示 `human_handoff:true`、`released:true`、`drivable:false` 和接管者的 `owner`。接管只约束通过这一个守护进程发出的命令，交还或守护进程退出后结束。
+
+交还时用同一会话对原实例调用 `phone_mode`，传 `{"mode":"agent","confirm":true}`。重新读屏后再开始下一步。HTTP 调用向目标守护进程的 `POST /agent/mode` 发送同样的 JSON。原 MCP 会话已退出时，可把状态里的接管者标签填入 `X-Phone-Owner`。HTTP 接口都需要守护进程的访问令牌，标签只用于协调已获授权的调用方。

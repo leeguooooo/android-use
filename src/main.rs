@@ -1,3 +1,4 @@
+use android_use::instances::{self, Connection, Inventory};
 use android_use::{
     accessibility,
     backend::{self, AndroidBackend},
@@ -7,7 +8,6 @@ use android_use::{
 };
 use clap::{Parser, Subcommand};
 use rmcp::{transport::stdio, ServiceExt};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs::OpenOptions, path::PathBuf, sync::Arc};
@@ -53,6 +53,9 @@ enum Commands {
     Setup,
     /// Serve one explicitly selected, authorized Android over loopback HTTP.
     Serve {
+        /// Save independently from the default daemon. Use a different port per daemon.
+        #[arg(long)]
+        instance: Option<String>,
         #[arg(long, required_unless_present = "accessibility")]
         serial: Option<String>,
         #[arg(long)]
@@ -66,6 +69,9 @@ enum Commands {
     },
     /// Start a background daemon for the sole attached phone or an explicit serial.
     Connect {
+        /// Save independently from the default daemon. Use a different port per daemon.
+        #[arg(long)]
+        instance: Option<String>,
         #[arg(long)]
         serial: Option<String>,
         #[arg(long)]
@@ -83,8 +89,16 @@ enum Commands {
         check: bool,
     },
     /// Stop this daemon and release its runner and ADB forward.
-    Disconnect,
-    Status,
+    Disconnect {
+        #[arg(long, conflicts_with = "url")]
+        instance: Option<String>,
+    },
+    Status {
+        #[arg(long, conflicts_with = "url")]
+        instance: Option<String>,
+    },
+    /// List configured daemon instances without acquiring control.
+    Instances,
     Capabilities,
     Elements {
         #[arg(long)]
@@ -213,16 +227,39 @@ enum FlowCommand {
         allow_unverified: bool,
     },
 }
-#[derive(Serialize, Deserialize)]
-struct Connection {
-    url: String,
-    token: String,
+fn device_lock(dir: &std::path::Path, serial: &str) -> anyhow::Result<std::fs::File> {
+    std::fs::create_dir_all(dir.join("locks"))?;
+    let lock_path = dir
+        .join("locks")
+        .join(format!("{:x}.lock", Sha256::digest(serial.as_bytes())));
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .map_err(|_| anyhow::anyhow!("Another android-use daemon owns this device"))?;
+    Ok(lock)
 }
+
 fn config_path() -> anyhow::Result<PathBuf> {
     Ok(backend::data_dir()?.join("connection.json"))
 }
-fn save_connection(connection: &Connection) -> anyhow::Result<()> {
-    let path = config_path()?;
+fn save_connection(connection: &Connection, name: Option<&str>) -> anyhow::Result<()> {
+    let path = match name {
+        None => config_path()?,
+        Some(name) => {
+            let file = instances::local_path(&backend::data_dir()?, name)?;
+            let dir = file.parent().unwrap();
+            std::fs::create_dir_all(dir)?;
+            anyhow::ensure!(
+                std::fs::symlink_metadata(dir)?.is_dir(),
+                "Invalid instances directory"
+            );
+            file
+        }
+    };
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut options = OpenOptions::new();
     options.create_new(true).write(true);
@@ -253,6 +290,12 @@ fn connection(url: Option<String>) -> anyhow::Result<Connection> {
             Ok(saved)
         }
         _ => anyhow::bail!("Start android-use serve, or specify --url and ANDROID_USE_TOKEN"),
+    }
+}
+fn saved_connection(name: Option<&str>) -> anyhow::Result<Connection> {
+    match name {
+        Some(name) => instances::read(&instances::local_path(&backend::data_dir()?, name)?),
+        None => connection(None),
     }
 }
 async fn attached() -> anyhow::Result<Vec<Value>> {
@@ -802,11 +845,15 @@ async fn main() -> anyhow::Result<()> {
             println!("{report}");
         }
         Commands::Connect {
+            instance,
             serial,
             port,
             accessibility,
             listen,
         } => {
+            if let Some(name) = &instance {
+                instances::local_path(&backend::data_dir()?, name)?;
+            }
             let serial = if accessibility {
                 anyhow::ensure!(
                     serial.is_none(),
@@ -816,7 +863,7 @@ async fn main() -> anyhow::Result<()> {
             } else {
                 select_serial(serial).await?
             };
-            if let Ok(saved) = connection(None) {
+            if let Ok(saved) = saved_connection(instance.as_deref()) {
                 let client = DaemonClient::new(saved.url.clone(), saved.token, cli.owner.clone())?;
                 let status = tokio::time::timeout(
                     std::time::Duration::from_millis(750),
@@ -824,6 +871,13 @@ async fn main() -> anyhow::Result<()> {
                 )
                 .await
                 .unwrap_or(json!({"drivable":false}));
+                if status["human_handoff"] == true
+                    || status["owner"]
+                        .as_str()
+                        .is_some_and(|owner| owner != cli.owner)
+                {
+                    anyhow::bail!("Another session holds this device");
+                }
                 if status["drivable"] == true {
                     if status["device"] != serial {
                         anyhow::bail!("Existing daemon serves another device");
@@ -881,6 +935,9 @@ async fn main() -> anyhow::Result<()> {
             #[cfg(windows)]
             daemon.creation_flags(0x00000008 | 0x00000200);
             daemon.args(["serve", "--port", &port.to_string()]);
+            if let Some(name) = &instance {
+                daemon.args(["--instance", name]);
+            }
             if accessibility {
                 daemon.args(["--accessibility", "--listen", &listen.to_string()]);
             } else {
@@ -898,7 +955,7 @@ async fn main() -> anyhow::Result<()> {
                         "Daemon startup failed; inspect private ~/.android-use/daemon.log"
                     );
                 }
-                if let Ok(saved) = connection(None) {
+                if let Ok(saved) = saved_connection(instance.as_deref()) {
                     if let Ok(client) = DaemonClient::new(saved.url, saved.token, cli.owner.clone())
                     {
                         let status = tokio::time::timeout(
@@ -928,6 +985,7 @@ async fn main() -> anyhow::Result<()> {
             );
         }
         Commands::Serve {
+            instance,
             serial,
             port,
             runner_jar,
@@ -952,17 +1010,21 @@ async fn main() -> anyhow::Result<()> {
             }
             let dir = backend::data_dir()?;
             std::fs::create_dir_all(dir.join("locks"))?;
-            let lock_path = dir
-                .join("locks")
-                .join(format!("{:x}.lock", Sha256::digest(serial.as_bytes())));
-            let lock = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(lock_path)?;
-            fs2::FileExt::try_lock_exclusive(&lock)
-                .map_err(|_| anyhow::anyhow!("Another android-use daemon owns this device"))?;
+            let _name_lock = if let Some(name) = &instance {
+                instances::local_path(&dir, name)?;
+                let lock = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(dir.join("locks").join(format!("instance-{name}.lock")))?;
+                fs2::FileExt::try_lock_exclusive(&lock)
+                    .map_err(|_| anyhow::anyhow!("Another daemon owns this instance name"))?;
+                Some(lock)
+            } else {
+                None
+            };
+            let _device_lock = device_lock(&dir, &serial)?;
             let listener =
                 tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
             let url = format!("http://{}", listener.local_addr()?);
@@ -996,10 +1058,13 @@ async fn main() -> anyhow::Result<()> {
                 AndroidBackend::connect(serial, &jar).await
             }
             .map_err(|e| anyhow::anyhow!("{}: {}", e.error, e.message))?;
-            if let Err(error) = save_connection(&Connection {
-                url: url.clone(),
-                token: token.clone(),
-            }) {
+            if let Err(error) = save_connection(
+                &Connection {
+                    url: url.clone(),
+                    token: token.clone(),
+                },
+                instance.as_deref(),
+            ) {
                 device.close().await;
                 return Err(error);
             }
@@ -1083,15 +1148,32 @@ async fn main() -> anyhow::Result<()> {
                     );
                 }
             };
-            if let (true, Some(client)) = (command.mutates(), &client) {
-                let lease = client.request("/agent/lease", Some(json!({}))).await;
-                // A dead daemon holds nothing; every other refusal stands.
-                let gone = lease["error"] == "daemon_unreachable" && lease["outcome"] == "not_sent";
-                if lease["ok"] != true && !gone {
-                    return print_result(lease);
+            // Never authorize a direct ADB write against one device with
+            // another device's lease. Keep the serial lock across the write
+            // when this CLI has no verified daemon for the selected device.
+            let same_device = status["device"] == serial;
+            let _direct_guard = if command.mutates() {
+                if let Some(client) = client.as_ref().filter(|_| same_device) {
+                    let lease = client.request("/agent/lease", Some(json!({}))).await;
+                    if lease["ok"] != true {
+                        return print_result(lease);
+                    }
+                    None
+                } else {
+                    match device_lock(&backend::data_dir()?, &serial) {
+                        Ok(lock) => Some(lock),
+                        Err(_) => return print_result(phone_control::Failure::not_sent(
+                            "device_busy", "Could not lock the selected device. Use phone_instances and its matching daemon.",
+                        ).json()),
+                    }
                 }
-            }
-            let foreground = status["app"].as_str().map(str::to_string);
+            } else {
+                None
+            };
+            let foreground = status["app"]
+                .as_str()
+                .filter(|_| same_device)
+                .map(str::to_string);
             print_result(android_use::tools::run_adb(&serial, command, foreground).await)?;
         }
         Commands::Flow { command } if !flow_needs_daemon(&command) => {
@@ -1140,19 +1222,50 @@ async fn main() -> anyhow::Result<()> {
             };
             print_result(value)?;
         }
-        command => {
-            let connection = connection(cli.url)?;
-            let owner = if matches!(command, Commands::Mcp) {
-                format!("mcp-{}", std::process::id())
+        Commands::Mcp | Commands::Instances => {
+            let mut nonce = [0; 8];
+            getrandom::fill(&mut nonce).map_err(|_| anyhow::anyhow!("Cannot create MCP owner"))?;
+            let owner = format!(
+                "mcp-{}-{:016x}",
+                std::process::id(),
+                u64::from_le_bytes(nonce)
+            );
+            let default = if cli.url.is_some() || config_path()?.try_exists()? {
+                let c = connection(cli.url)?;
+                Some(DaemonClient::new(c.url, c.token, owner.clone())?)
             } else {
-                cli.owner
+                None
             };
-            let client = DaemonClient::new(connection.url, connection.token, owner)?;
+            let inventory = Inventory::load(&backend::data_dir()?, default, &owner)?;
+            if matches!(cli.command, Commands::Instances) {
+                print_result(inventory.list().await)?;
+            } else {
+                let service = AndroidHandler::from_inventory(inventory.clone())
+                    .serve(stdio())
+                    .await?;
+                let waited = service.waiting().await;
+                inventory.release_used().await;
+                waited?;
+            }
+        }
+        command => {
+            let connection = match &command {
+                Commands::Disconnect {
+                    instance: Some(name),
+                }
+                | Commands::Status {
+                    instance: Some(name),
+                } => saved_connection(Some(name))?,
+                _ => connection(cli.url)?,
+            };
+            let client = DaemonClient::new(connection.url, connection.token, cli.owner)?;
             match command {
-                Commands::Disconnect => {
+                Commands::Disconnect { .. } => {
                     print_result(client.request("/agent/disconnect", Some(json!({}))).await)?
                 }
-                Commands::Status => print_result(client.request("/agent/status", None).await)?,
+                Commands::Status { .. } => {
+                    print_result(client.request("/agent/status", None).await)?
+                }
                 Commands::Capabilities => {
                     print_result(client.request("/agent/capabilities", None).await)?
                 }
@@ -1257,13 +1370,9 @@ async fn main() -> anyhow::Result<()> {
                     print_result(flow::run(&client, &id, &doc, options).await)?;
                 }
                 Commands::Flow { .. } => unreachable!(),
-                Commands::Mcp => {
-                    let service = AndroidHandler::new(client.clone()).serve(stdio()).await?;
-                    let waited = service.waiting().await;
-                    let _ = client.request("/agent/release", Some(json!({}))).await;
-                    waited?;
-                }
-                Commands::Pair { .. }
+                Commands::Mcp
+                | Commands::Instances
+                | Commands::Pair { .. }
                 | Commands::InstallApp { .. }
                 | Commands::Setup
                 | Commands::Serve { .. }

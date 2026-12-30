@@ -203,6 +203,14 @@ pub fn device_suspect(error: &str) -> bool {
 /// path went away, so any step in flight may or may not have acted.
 pub fn classify(status: &Value, health: Option<&Value>) -> Value {
     let verdict = |code: &str, message: String, next: String, lost: bool| json!({"ok":false,"code":code,"message":message,"next":next,"lost":lost});
+    if status["human_handoff"] == true {
+        return verdict(
+            "human_handoff",
+            "The operator has taken manual control".into(),
+            "Wait for the operator to hand back the device, then read the current screen".into(),
+            false,
+        );
+    }
     let status_message = status["message"].as_str().unwrap_or("").to_string();
     match status["error"].as_str() {
         Some("daemon_unreachable") => {

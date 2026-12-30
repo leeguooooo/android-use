@@ -756,6 +756,25 @@ fn power_and_keyguard_dumps_are_read_across_android_versions() {
 }
 
 #[tokio::test]
+async fn human_handoff_blocks_flows_even_without_host_preflight() {
+    for preflight in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mock = Mock::default();
+        mock.statuses
+            .lock()
+            .unwrap()
+            .push(json!({"ok":true,"device":"R5CT1234","drivable":false,"human_handoff":true}));
+        let mut options = opts(dir.path());
+        options.preflight = preflight;
+        let result = flow::run(&mock, "x", &sample(), options).await;
+        assert_eq!(result["error"], "human_handoff", "{result}");
+        assert_eq!(result["retry_safe"], false);
+        assert_eq!(*mock.diagnosed.lock().unwrap(), 0);
+        assert!(mock.batches.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn preflight_refuses_an_unauthorized_or_locked_phone_before_any_step() {
     for (health, error) in [
         (
