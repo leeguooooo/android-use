@@ -1,3 +1,4 @@
+use crate::instances::Inventory;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rmcp::{
     handler::server::wrapper::Parameters,
@@ -7,6 +8,10 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -15,11 +20,17 @@ pub struct DaemonClient {
     pub token: String,
     pub owner: String,
     client: reqwest::Client,
+    used: Arc<AtomicBool>,
 }
 impl DaemonClient {
     pub fn new(url: String, token: String, owner: String) -> anyhow::Result<Self> {
         let parsed = reqwest::Url::parse(&url)?;
         if parsed.scheme() != "http"
+            || parsed.path() != "/"
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
             || !matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
         {
             anyhow::bail!("Android v0.1 clients require a loopback HTTP daemon URL");
@@ -28,16 +39,21 @@ impl DaemonClient {
             anyhow::bail!("Android daemon token is required");
         }
         Ok(Self {
-            url: url.trim_end_matches('/').into(),
+            used: Arc::new(AtomicBool::new(false)),
+            url: parsed.as_str().trim_end_matches('/').into(),
             token,
             owner,
             client: reqwest::Client::builder()
                 .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
                 // A reconnect replaces the daemon; never reuse its old TCP stream.
                 .pool_max_idle_per_host(0)
                 .timeout(Duration::from_secs(120))
                 .build()?,
         })
+    }
+    pub(crate) fn used(&self) -> bool {
+        self.used.load(Ordering::Relaxed)
     }
     pub async fn request(&self, path: &str, body: Option<Value>) -> Value {
         self.request_with(path, body, None).await
@@ -49,6 +65,9 @@ impl DaemonClient {
         header: Option<(&str, &str)>,
     ) -> Value {
         let mutation = body.is_some() && path != "/agent/release";
+        if (mutation && path != "/agent/mode") || path.starts_with("/agent/elements") {
+            self.used.store(true, Ordering::Relaxed);
+        }
         let mut request = match body {
             Some(ref value) => self.client.post(format!("{}{path}", self.url)).json(value),
             None => self.client.get(format!("{}{path}", self.url)),
@@ -103,9 +122,16 @@ impl DaemonClient {
         }
     }
     pub async fn screenshot(&self) -> Result<Vec<u8>, String> {
+        self.used.store(true, Ordering::Relaxed);
+        self.screenshot_at("/agent/screenshot").await
+    }
+    pub async fn observe_screenshot(&self) -> Result<Vec<u8>, String> {
+        self.screenshot_at("/agent/observe/screenshot").await
+    }
+    async fn screenshot_at(&self, path: &str) -> Result<Vec<u8>, String> {
         let response = self
             .client
-            .get(format!("{}/agent/screenshot", self.url))
+            .get(format!("{}{path}", self.url))
             .bearer_auth(&self.token)
             .header("X-Phone-Owner", &self.owner)
             .send()
@@ -194,12 +220,43 @@ pub fn outdated_daemon(path: &str) -> Value {
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ModeParams {
+    pub instance: Option<String>,
+    /// human pauses automation. agent hands control back.
+    pub mode: String,
+    /// Only after the operator explicitly requested the mode change.
+    pub confirm: bool,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenshotParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
+    /// Read without taking a lease. Requires observation support.
+    pub observe: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ElementsParams {
+    /// Read without taking a lease. Incompatible with since.
+    pub observe: Option<bool>,
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     pub since: Option<String>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActionsParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     /// 1..32 actions. Types: tap (x,y OR element,snapshot OR label with optional kind),
     /// longpress (x,y,duration_ms), swipe (x1,y1,x2,y2,duration_ms),
     /// scroll (x,y,dx,dy), type (text,clear), back, home, launch_app (app), wait_for (expect: app/label/identifier/value, timeout_ms).
@@ -210,12 +267,16 @@ pub struct ActionsParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TapParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     pub x: f64,
     pub y: f64,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TypeParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     pub text: String,
     pub clear: Option<bool>,
 }
@@ -236,6 +297,8 @@ pub struct FlowIdParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlowRunParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     /// Registry id (dice/open-match) or a .json file path.
     pub id: String,
     /// Input values by name.
@@ -262,6 +325,8 @@ pub struct FlowRunParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FlowDraftParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     /// Write the draft to this file.
     pub save_as: Option<String>,
     /// Forget the recorded steps and start a new recording instead.
@@ -342,40 +407,106 @@ fn result(value: Value) -> CallToolResult {
 }
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct PackageParams {
+    /// Exact key from phone_instances. Omission uses only the default daemon.
+    pub instance: Option<String>,
     /// Android package name, e.g. com.example.app.
     pub package: String,
 }
 #[derive(Clone)]
 pub struct AndroidHandler {
-    client: DaemonClient,
+    inventory: Inventory,
 }
+
+macro_rules! select_instance {
+    ($handler:expr, $params:expr) => {
+        match $handler.inventory.select($params.instance.as_deref()) {
+            Ok(client) => client,
+            Err(code) => {
+                return result(
+                    phone_control::Failure::not_sent(
+                        code,
+                        "Check phone_instances and pass a configured instance",
+                    )
+                    .json(),
+                )
+            }
+        }
+    };
+}
+
 #[tool_router]
 impl AndroidHandler {
     pub fn new(client: DaemonClient) -> Self {
-        Self { client }
+        Self {
+            inventory: Inventory::single(client),
+        }
+    }
+    pub fn from_inventory(inventory: Inventory) -> Self {
+        Self { inventory }
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
+        description = "List configured local and SSH-forwarded Android daemons without taking leases. Pass instance on each device call. Restart MCP after changing the inventory."
+    )]
+    async fn phone_instances(&self) -> CallToolResult {
+        result(self.inventory.list().await)
+    }
+    #[tool(
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Read selected Android device status. drivable=false means control is unavailable."
     )]
-    async fn phone_status(&self) -> CallToolResult {
-        result(self.client.request("/agent/status", None).await)
+    async fn phone_status(&self, Parameters(params): Parameters<InstanceParams>) -> CallToolResult {
+        let client = select_instance!(self, params);
+        result(client.request("/agent/status", None).await)
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "List supported Android controls and input limitations. Focused editable fields support Unicode insertion at the cursor. Password replacement is redacted."
     )]
-    async fn phone_capabilities(&self) -> CallToolResult {
-        result(self.client.request("/agent/capabilities", None).await)
+    async fn phone_capabilities(
+        &self,
+        Parameters(params): Parameters<InstanceParams>,
+    ) -> CallToolResult {
+        let client = select_instance!(self, params);
+        result(client.request("/agent/capabilities", None).await)
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Read Android UI as text. Use each row's index with this read's snapshot for a tap. since returns only changed/added rows plus removed baseline indexes. Missing baseline returns a full tree."
     )]
     async fn phone_elements(
         &self,
         Parameters(params): Parameters<ElementsParams>,
     ) -> CallToolResult {
+        let client = select_instance!(self, params);
+        if params.observe == Some(true) {
+            if params.since.is_some() {
+                return result(
+                    phone_control::Failure::not_sent(
+                        "invalid_parameters",
+                        "Observation requires a full read without since",
+                    )
+                    .json(),
+                );
+            }
+            return result(client.request("/agent/observe/elements", None).await);
+        }
         let path = match params.since {
             Some(id) => format!(
                 "/agent/elements?since={}",
@@ -385,17 +516,26 @@ impl AndroidHandler {
             ),
             None => "/agent/elements".into(),
         };
-        result(self.client.request(&path, None).await)
+        result(client.request(&path, None).await)
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Execute 1..32 Android actions in order. All syntax is validated first; stop on first failure. Coordinates are normalized 0..1; positive scroll dy reveals content below. type inserts at the focused selection; clear:true replaces the field. wait_for confirms an app or element without mutation. launch_app needs a package name. Read results: outcome=unknown forbids replay; completed counts acknowledged actions. Applied actions stay applied if observation fails."
     )]
     async fn phone_actions(&self, Parameters(params): Parameters<ActionsParams>) -> CallToolResult {
-        result(self.client.request("/agent/actions",Some(json!({"steps":params.steps,"observe":params.observe.unwrap_or(true),"settle_ms":params.settle_ms.unwrap_or(1500)}))).await)
+        let client = select_instance!(self, params);
+        result(client.request("/agent/actions",Some(json!({"steps":params.steps,"observe":params.observe.unwrap_or(true),"settle_ms":params.settle_ms.unwrap_or(1500)}))).await)
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Run known Android steps in one call, using wait_for after screen changes. Alias of phone_actions; never replay a partial or unknown result."
     )]
     async fn phone_run_steps(
@@ -405,12 +545,17 @@ impl AndroidHandler {
         self.phone_actions(Parameters(params)).await
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Tap normalized Android screen coordinates, then observe. Prefer snapshot-bound element taps through phone_actions."
     )]
     async fn phone_tap(&self, Parameters(params): Parameters<TapParams>) -> CallToolResult {
+        let client = select_instance!(self, params);
         result(
-            self.client
+            client
                 .request(
                     "/agent/input",
                     Some(json!({"type":"tap","x":params.x,"y":params.y})),
@@ -419,18 +564,36 @@ impl AndroidHandler {
         )
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Type Unicode into exactly one focused native Android text field. Default inserts at the current selection; clear:true replaces the whole field. Password replacement uses clear:true and never returns the secret. WebView fields need editable accessibility support. Never replay after an unknown outcome."
     )]
     async fn phone_type(&self, Parameters(params): Parameters<TypeParams>) -> CallToolResult {
-        result(self.client.request("/agent/input",Some(json!({"type":"type","text":params.text,"clear":params.clear.unwrap_or(false)}))).await)
+        let client = select_instance!(self, params);
+        result(client.request("/agent/input",Some(json!({"type":"type","text":params.text,"clear":params.clear.unwrap_or(false)}))).await)
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Capture Android screenshot on demand. Protected surfaces may be blank; screenshot does not bypass device restrictions."
     )]
-    async fn phone_screenshot(&self) -> CallToolResult {
-        match self.client.screenshot().await {
+    async fn phone_screenshot(
+        &self,
+        Parameters(params): Parameters<ScreenshotParams>,
+    ) -> CallToolResult {
+        let client = select_instance!(self, params);
+        let captured = if params.observe == Some(true) {
+            client.observe_screenshot().await
+        } else {
+            client.screenshot().await
+        };
+        match captured {
             Ok(bytes) => {
                 CallToolResult::success(vec![Content::image(STANDARD.encode(bytes), "image/png")])
             }
@@ -438,7 +601,11 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "List saved Android flows (id, name, app, risk, verified, inputs, last run). Look here before driving an app step by step."
     )]
     async fn phone_flow_list(&self, Parameters(p): Parameters<FlowListParams>) -> CallToolResult {
@@ -453,7 +620,11 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = true, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Show one flow: its steps, validation result and last run."
     )]
     async fn phone_flow_info(&self, Parameters(p): Parameters<FlowIdParams>) -> CallToolResult {
@@ -463,10 +634,15 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Run a saved flow step by step. Each step is one batch; never retried. dry_run validates without the device. from_step/to_step run a slice (1-based). On failure the result names the step, error, retry_safe, visible labels and paths of failure-elements.json / failure.png; never rerun from the top when applied_actions>0. Every run writes events.jsonl (epoch ms per step start/end) in its run dir. side_effect flows need confirm=true."
     )]
     async fn phone_flow_run(&self, Parameters(p): Parameters<FlowRunParams>) -> CallToolResult {
+        let client = select_instance!(self, p);
         let (registry, _) = match flow_registry() {
             Ok(v) => v,
             Err(e) => return result(e),
@@ -479,6 +655,17 @@ impl AndroidHandler {
                 return result(json!({"ok":false,"error":"flow_not_found","message":message}))
             }
         };
+        let remote = p.instance.as_deref().is_some_and(|name| name.contains('/'));
+        if remote && (p.record == Some(true) || p.logcat == Some(true) || p.preflight == Some(true))
+        {
+            return result(
+                phone_control::Failure::not_sent(
+                    "remote_adb_unavailable",
+                    "Host ADB checks and recording require a local instance",
+                )
+                .json(),
+            );
+        }
         let options = crate::flow::RunOptions {
             inputs: p.inputs.unwrap_or_default(),
             from: p.from_step,
@@ -490,11 +677,11 @@ impl AndroidHandler {
                 record: p.record.unwrap_or(false),
                 logcat: p.logcat.unwrap_or(false),
             },
-            preflight: p.preflight.unwrap_or(true),
+            preflight: p.preflight.unwrap_or(!remote),
             record_trail: p.record_trail.unwrap_or(false),
             ..Default::default()
         };
-        let mut value = crate::flow::run(&self.client, &id, &doc, options).await;
+        let mut value = crate::flow::run(client, &id, &doc, options).await;
         // The per-step timings stay in result.json; keep the model's view short.
         if let Some(object) = value.as_object_mut() {
             if object
@@ -508,25 +695,30 @@ impl AndroidHandler {
         result(value)
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        ),
         description = "Turn the steps this session applied into a flow v1 draft (typed text becomes text1.. inputs and is not recorded; index taps become label taps). save_as writes it. reset=true starts a fresh recording. Fix its todo list, run it once, then publish."
     )]
     async fn phone_flow_draft(&self, Parameters(p): Parameters<FlowDraftParams>) -> CallToolResult {
+        let client = select_instance!(self, p);
         if p.reset == Some(true) {
-            return result(
-                self.client
-                    .request("/agent/flow/reset", Some(json!({})))
-                    .await,
-            );
+            return result(client.request("/agent/flow/reset", Some(json!({}))).await);
         }
-        let draft = self.client.request("/agent/flow/draft", None).await;
+        let draft = client.request("/agent/flow/draft", None).await;
         result(crate::flow::finish_draft(
             draft,
             p.save_as.as_deref().map(std::path::Path::new),
         ))
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Sync the local flow registry (git pull when it is a checkout, or clone ANDROID_USE_FLOWS_REPO) and re-index."
     )]
     async fn phone_flow_update(&self) -> CallToolResult {
@@ -536,7 +728,11 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
         description = "Summarize a flow's last run (failed step, error, artifacts). With note and confirm=true, file a report in the registry's reports/ directory. Ask the user first."
     )]
     async fn phone_flow_report(
@@ -555,7 +751,11 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        ),
         description = "Save a validated flow file into the local registry under id. Needs confirm=true after the user agreed; unverified flows (no verified_on) need allow_unverified=true."
     )]
     async fn phone_flow_publish(
@@ -574,23 +774,36 @@ impl AndroidHandler {
         }
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = true
+        ),
         description = "Open the Android recent apps screen (app switcher). Works on the ADB backend (KEYCODE_APP_SWITCH) and the accessibility backend (GLOBAL_ACTION_RECENTS). Never replay an unknown outcome."
     )]
-    async fn phone_recents(&self) -> CallToolResult {
+    async fn phone_recents(
+        &self,
+        Parameters(params): Parameters<InstanceParams>,
+    ) -> CallToolResult {
+        let client = select_instance!(self, params);
         result(
-            self.client
+            client
                 .request("/agent/device", Some(json!({"command":"recents"})))
                 .await,
         )
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Force-stop an Android app by package name (am force-stop). Requires the ADB backend; the accessibility backend returns adb_required without sending anything."
     )]
     async fn phone_force_stop(&self, Parameters(p): Parameters<PackageParams>) -> CallToolResult {
+        let client = select_instance!(self, p);
         result(
-            self.client
+            client
                 .request(
                     "/agent/device",
                     Some(json!({"command":"force_stop","package":p.package})),
@@ -599,12 +812,17 @@ impl AndroidHandler {
         )
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
         description = "Force-stop an Android app, then start its launcher activity again, to test kill-and-recover. Requires the ADB backend; the accessibility backend returns adb_required without sending anything."
     )]
     async fn phone_restart_app(&self, Parameters(p): Parameters<PackageParams>) -> CallToolResult {
+        let client = select_instance!(self, p);
         result(
-            self.client
+            client
                 .request(
                     "/agent/device",
                     Some(json!({"command":"restart_app","package":p.package})),
@@ -613,11 +831,38 @@ impl AndroidHandler {
         )
     }
     #[tool(
-        annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false),
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = true
+        ),
+        description = "Only on explicit user request, set mode human to block automation after the current batch or agent to hand back from the same owner. Requires confirm:true. A human hold lasts until handback or daemon shutdown. Never resume automatically."
+    )]
+    async fn phone_mode(&self, Parameters(params): Parameters<ModeParams>) -> CallToolResult {
+        let client = select_instance!(self, params);
+        result(
+            client
+                .request(
+                    "/agent/mode",
+                    Some(json!({"mode":params.mode,"confirm":params.confirm})),
+                )
+                .await,
+        )
+    }
+    #[tool(
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            open_world_hint = false
+        ),
         description = "Release this MCP session's Android device lease so another agent or CLI caller can control it."
     )]
-    async fn phone_release(&self) -> CallToolResult {
-        result(self.client.request("/agent/release", Some(json!({}))).await)
+    async fn phone_release(
+        &self,
+        Parameters(params): Parameters<InstanceParams>,
+    ) -> CallToolResult {
+        let client = select_instance!(self, params);
+        result(client.request("/agent/release", Some(json!({}))).await)
     }
 }
 #[tool_handler]
@@ -625,7 +870,7 @@ impl ServerHandler for AndroidHandler {
     fn get_info(&self) -> rmcp::model::ServerInfo {
         rmcp::model::InitializeResult::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("android-use",env!("CARGO_PKG_VERSION")))
-            .with_instructions("Control one Android device through a shared phone-control core. Start with phone_capabilities and phone_elements. Check phone_flow_list for a saved flow before driving step by step. Prefer batching visible actions. Never replay unknown or partially completed actions. Release the lease when finished.")
+            .with_instructions("Use phone_instances to discover Android devices. Pass the exact instance on each device call for the same phone. Start with phone_capabilities and phone_elements. Check phone_flow_list for a saved flow before driving step by step. Prefer batching visible actions. Never replay unknown or partially completed actions. Release the lease when finished.")
     }
 }
 
@@ -635,8 +880,14 @@ mod tests {
     #[test]
     fn read_tools_have_non_destructive_hints() {
         let tools = AndroidHandler::tool_router().list_all();
-        for name in ["phone_status", "phone_capabilities", "phone_elements",
-                     "phone_screenshot", "phone_flow_list", "phone_flow_info"] {
+        for name in [
+            "phone_status",
+            "phone_capabilities",
+            "phone_elements",
+            "phone_screenshot",
+            "phone_flow_list",
+            "phone_flow_info",
+        ] {
             let item = tools.iter().find(|tool| tool.name == name).unwrap();
             let hints = item.annotations.as_ref().unwrap();
             assert_eq!(hints.read_only_hint, Some(true));
@@ -647,8 +898,17 @@ mod tests {
     #[test]
     fn every_tool_declares_all_hints() {
         for tool in AndroidHandler::tool_router().list_all() {
-            let hints = tool.annotations.as_ref().unwrap_or_else(|| panic!("{} has no hints", tool.name));
-            assert!(hints.read_only_hint.is_some() && hints.destructive_hint.is_some() && hints.open_world_hint.is_some(), "{}", tool.name);
+            let hints = tool
+                .annotations
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} has no hints", tool.name));
+            assert!(
+                hints.read_only_hint.is_some()
+                    && hints.destructive_hint.is_some()
+                    && hints.open_world_hint.is_some(),
+                "{}",
+                tool.name
+            );
         }
     }
 

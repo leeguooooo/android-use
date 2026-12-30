@@ -17,6 +17,8 @@ use tokio::sync::Mutex;
 pub struct Session<B> {
     pub control: Controller<B>,
     owner: Option<(String, Instant)>,
+    // Human control outlives ordinary leases, but belongs to this daemon session.
+    human: Option<String>,
     trail: crate::trail::Trail,
     /// Whose steps the trail holds; a draft is only shown to them.
     trail_owner: Option<String>,
@@ -26,11 +28,22 @@ impl<B: DeviceBackend> Session<B> {
         Self {
             control: Controller::new(backend),
             owner: None,
+            human: None,
             trail: Default::default(),
             trail_owner: None,
         }
     }
+    fn reject_handoff(&self, allowed: Option<&str>) -> Result<(), Failure> {
+        if let Some(held) = self.human.as_deref().filter(|held| Some(*held) != allowed) {
+            let mut error = Failure::not_sent("human_handoff",
+                &format!("Human control is active under '{held}'. Observe only until the operator hands back the device."));
+            error.retry_safe = false;
+            return Err(error);
+        }
+        Ok(())
+    }
     fn acquire(&mut self, owner: &str) -> Result<(), Failure> {
+        self.reject_handoff(None)?;
         if let Some((held, until)) = &self.owner {
             if held != owner && *until > Instant::now() {
                 return Err(busy(held, *until));
@@ -122,7 +135,7 @@ fn busy(held: &str, until: Instant) -> Failure {
 fn failure(error: Failure) -> axum::response::Response {
     let status = match error.error.as_str() {
         "unauthorized" => StatusCode::UNAUTHORIZED,
-        "device_busy" | "stale_snapshot" => StatusCode::CONFLICT,
+        "device_busy" | "human_handoff" | "stale_snapshot" => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     (status, Json(error.json())).into_response()
@@ -135,6 +148,7 @@ pub fn capabilities() -> Value {
         "adb_only_commands":["recents","force-stop","restart","logcat","pull","package","apps","clipboard get"],
         "elements":true,"non_bmp_tree_text":"preserved","screenshot":true,"batch":true,"delta":true,"snapshot_bound_tap":true,
         "input":{"coordinates":"normalized_0_to_1","text":"native_focused_field","append":true,"requires_clear_true":false,"insertion":"current_selection","max_characters":20000,"password_fields":"replace_only_redacted","webview_fields":"editable_accessibility_fields"},
+        "human_handoff":true,"observe_elements":true,"observe_screenshot":true,
         "max_batch_steps":32,"lease_seconds":30,"automatic_action_retry":false,
         "remote_video":false,"on_phone_daemon":false})
 }
@@ -144,6 +158,9 @@ pub fn router<B: DeviceBackend + 'static>(state: ApiState<B>) -> Router {
         .route("/agent/capabilities", get(caps::<B>))
         .route("/agent/elements", get(elements::<B>))
         .route("/agent/screenshot", get(screenshot::<B>))
+        .route("/agent/observe/elements", get(watch_elements::<B>))
+        .route("/agent/observe/screenshot", get(watch_screenshot::<B>))
+        .route("/agent/mode", post(mode::<B>))
         .route("/agent/actions", post(actions::<B>))
         .route("/agent/input", post(input::<B>))
         .route("/agent/lease", post(lease::<B>))
@@ -162,10 +179,75 @@ async fn status<B: DeviceBackend>(
     if let Err(e) = state.caller(&headers) {
         return failure(e);
     }
-    let mut value = state.session.lock().await.control.status().await;
+    let mut session = state.session.lock().await;
+    let mut value = session.control.status().await;
+    let active = session
+        .owner
+        .as_ref()
+        .filter(|(_, until)| *until > Instant::now());
+    let human = session.human.is_some();
     value["backend"] = json!(state.backend);
+    value["available"] = json!(true);
+    value["owner"] = json!(session
+        .human
+        .as_ref()
+        .or_else(|| active.map(|(owner, _)| owner)));
+    value["human_handoff"] = json!(human);
+    value["released"] = json!(human || value["error"] == "control_stopping");
+    if human {
+        value["drivable"] = json!(false);
+    }
     Json(value).into_response()
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModeRequest {
+    mode: String,
+    #[serde(default)]
+    confirm: bool,
+}
+
+// Serialize with complete batches: once acknowledged, no earlier command is still executing.
+async fn mode<B: DeviceBackend>(
+    State(state): State<ApiState<B>>,
+    headers: HeaderMap,
+    Json(request): Json<ModeRequest>,
+) -> axum::response::Response {
+    let owner = match state.caller(&headers) {
+        Ok(o) => o,
+        Err(e) => return failure(e),
+    };
+    if !request.confirm || !matches!(request.mode.as_str(), "human" | "agent") {
+        return failure(Failure::not_sent(
+            "invalid_mode",
+            "Expected mode human or agent and explicit confirm:true",
+        ));
+    }
+    let mut session = state.session.lock().await;
+    if session
+        .control
+        .stopping
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return failure(Failure::not_sent(
+            "control_stopping",
+            "This daemon is stopping",
+        ));
+    }
+    if let Err(e) = session.reject_handoff(Some(&owner)) {
+        return failure(e);
+    }
+    let human = request.mode == "human";
+    if human != session.human.is_some() {
+        session.human = human.then_some(owner);
+        session.owner = None;
+        session.control.clear_history();
+        session.trail.rotate();
+    }
+    Json(json!({"ok":true,"mode":request.mode,"human_handoff":human,"released":human}))
+        .into_response()
+}
+
 async fn caps<B: DeviceBackend>(
     State(state): State<ApiState<B>>,
     headers: HeaderMap,
@@ -240,17 +322,52 @@ async fn elements<B: DeviceBackend>(
         Err(e) => failure(e),
     }
 }
+// Dedicated observer routes return 404 on older daemons instead of taking a lease
+// when an old query parser silently ignores an unknown observe flag.
+async fn watch_elements<B: DeviceBackend>(
+    state: State<ApiState<B>>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    elements(
+        state,
+        headers,
+        Query(ElementsQuery {
+            since: None,
+            observe: true,
+        }),
+    )
+    .await
+}
+
+async fn watch_screenshot<B: DeviceBackend>(
+    state: State<ApiState<B>>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    screenshot(
+        state,
+        headers,
+        Query(ElementsQuery {
+            since: None,
+            observe: true,
+        }),
+    )
+    .await
+}
+
 async fn screenshot<B: DeviceBackend>(
     State(state): State<ApiState<B>>,
     headers: HeaderMap,
+    Query(query): Query<ElementsQuery>,
 ) -> axum::response::Response {
     let owner = match state.caller(&headers) {
         Ok(o) => o,
         Err(e) => return failure(e),
     };
     let mut session = state.session.lock().await;
-    if let Err(e) = session.acquire(&owner) {
-        return failure(e);
+    if !query.observe {
+        if let Err(e) = session.acquire(&owner) {
+            return failure(e);
+        }
     }
     match session.control.backend.screenshot().await {
         Ok(bytes) => (
@@ -393,6 +510,9 @@ async fn release<B: DeviceBackend>(
         Err(e) => return failure(e),
     };
     let mut session = state.session.lock().await;
+    if let Err(e) = session.reject_handoff(None) {
+        return failure(e);
+    }
     if session
         .owner
         .as_ref()

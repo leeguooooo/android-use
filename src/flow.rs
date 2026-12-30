@@ -864,12 +864,13 @@ pub async fn run<D: FlowDevice>(
     );
     // Host-side diagnosis needs an ADB serial; the accessibility backend has none.
     // `preflight:false` turns off host-side ADB checks entirely.
+    let human = status["human_handoff"] == true;
     let serial = match (status["backend"].as_str(), status["device"].as_str()) {
-        _ if !options.preflight => None,
+        _ if human || !options.preflight => None,
         (Some("accessibility"), _) | (_, None) => None,
         (_, Some(serial)) => Some(serial.to_string()),
     };
-    if options.preflight {
+    if options.preflight || human {
         let health = match &serial {
             Some(serial) => {
                 let mut h = device.diagnose(serial).await;
@@ -886,7 +887,7 @@ pub async fn run<D: FlowDevice>(
         if check["ok"] != true {
             let mut result = json!({"ok":false,"error":check["code"],
                 "message":format!("preflight: {}; nothing was sent", check["message"].as_str().unwrap_or("device not ready")),
-                "hint":check["next"],"device":health,"status":status,"outcome":"not_sent","retry_safe":true,
+                "hint":check["next"],"device":health,"status":status,"outcome":"not_sent","retry_safe":!human,
                 "flow":flow_id,"run_id":run_id,"applied_actions":0});
             events.emit(
                 "flow_end",

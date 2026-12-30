@@ -15,6 +15,8 @@ Windows uses the repository's `install.ps1`. Users need Android platform-tools (
 
 Use `android-use mcp` as a stdio MCP server. Each MCP process has its own owner. CLI callers should choose a stable session using `--owner SESSION`. Probe `phone_status` / `android-use status` first; act only when `drivable:true`. Respect another caller's lease.
 
+For multiple phones, start separate daemons with `android-use connect --serial SERIAL --instance NAME --port PORT` before starting MCP. Call `phone_instances` and verify the intended device, then pass the same exact `instance` on each device tool including `phone_release`. Remote keys use `host/name`. Omission selects only the default daemon. Never switch phones after an error or reuse another device's snapshot. For observation only, pass `observe:true` to `phone_elements` or `phone_screenshot`. Respect `human_handoff:true`. Only change `phone_mode` on explicit user request, and return control from the same session.
+
 Read `phone_elements` once and prefer one `phone_run_steps` batch for known steps. Rows have indexes bound to that read's snapshot; use both for taps. Labels must match exactly one visible, enabled row. Add an exact `kind` to distinguish a text title from a switch sharing its label, e.g. `{"type":"tap","label":"Bluetooth","kind":"StaticText"}`. Coordinates are normalized from 0 to 1. Each action defaults to observing changes, so a separate read after every tap is unnecessary.
 
 ```sh

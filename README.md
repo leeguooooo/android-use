@@ -82,6 +82,24 @@ android-use disconnect
 
 When an app draws on a canvas (Unity, Flutter games), `elements` adds `canvas_rendered:true` and a `hint`. The check is a heuristic: at most one named element outside the status and navigation bars. `android-use screenshot out.png --max-width 720 --crop 0,0.5,1,0.5` returns a smaller PNG; there is no OCR.
 
+### Multiple phones and remote hosts
+
+Use one instance name and one unused loopback port per daemon. Named connections leave the default connection unchanged. The same options work with `serve`.
+
+```sh
+android-use doctor
+android-use connect --serial SERIAL_A --instance pixel --port 44324
+android-use connect --serial SERIAL_B --instance tablet --port 44325
+android-use instances
+android-use status --instance pixel
+```
+
+Start or restart `android-use mcp` after changing connections. `phone_instances` probes configured daemons without taking a lease. A row with `available:true` means the daemon answered. Check `device`, `drivable`, `owner`, `human_handoff` and `released` before sending input. Older versions may return null for unknown fields. Use `doctor` to find attached phones without a daemon.
+
+Pass the same exact key on **every** device call, including release. For example, call `phone_elements` with `{"instance":"pixel","observe":true}` to watch, or `phone_release` with `{"instance":"pixel"}` after working. Omission uses only the default daemon. An unknown key fails before sending input. Stop a named daemon with `android-use disconnect --instance pixel`.
+
+For a trusted remote host named `lab`, start a named daemon there. Keep it on loopback and open an SSH tunnel from the MCP computer, e.g. `ssh -N -L 127.0.0.1:45324:127.0.0.1:44324 lab`. In a private directory, securely copy the remote `~/.android-use/instances/pixel.json` to the local `~/.android-use/instances/lab/pixel.json`. Change only its `url` to `http://127.0.0.1:45324`. The file contains a device token. Keep it owner-only (Unix mode 600), out of prompts and version control. Restrict host and device names to 1–64 ASCII letters, digits, underscores or hyphens. Restart MCP and use `instance:"lab/pixel"`. Remote flows skip local ADB preflight and reject explicit ADB checks, logcat and screen recording.
+
 ### ADB tools
 
 These run on the computer and need USB debugging. Without an attached ADB device, such as a phone driven only by the accessibility companion, they return `adb_required`. They were tested against a fake `adb`, not a real phone. `capabilities` lists them as `adb_only_commands`.
@@ -220,3 +238,11 @@ No. Uncertain mutations return `unknown` and are never automatically replayed. R
 ### Which Android versions and systems are supported?
 
 The adapters target Android 8/API 26 or newer. Companion screenshots need Android 11/API 30 or newer, and the current companion APK is ARM64. Real-device acceptance covers Samsung SM-A155M with Android 16. Host release binaries cover macOS Intel/Apple Silicon, Linux x64 and Windows x64. Check [releases](https://github.com/leeguooooo/android-use/releases) for published artifacts; a preview source feature is not necessarily in the latest binary release.
+
+### How do I watch a phone or take over manually?
+
+Pass `observe:true` to `phone_elements` (full tree) or `phone_screenshot` (PNG). These calls leave the current lease and snapshot history alone. They use `GET /agent/observe/elements` and `GET /agent/observe/screenshot`. Older daemons may return 404. Upgrade the daemon before observing. Do not fall back to a normal read, which can acquire a lease.
+
+On the operator's explicit request, call `phone_mode` with `{"mode":"human","confirm":true}` and the target `instance`. Wait for success before touching the phone. The current batch finishes first. The daemon drops the old lease and refuses new automated input, even from the operator's session. Status reports `human_handoff:true`, `released:true`, `drivable:false` and the operator's `owner`. This hold lasts until handback or daemon exit. It only covers commands through this daemon.
+
+To hand back, call `phone_mode` from the same owner with `{"mode":"agent","confirm":true}` on that instance. Read the screen again before starting new work. The HTTP equivalent is `POST /agent/mode` with the same JSON on the target daemon. If the MCP session ended, use the owner label from status in `X-Phone-Owner`. Both endpoints require the daemon bearer token. Owner labels coordinate trusted clients and do not authenticate them.

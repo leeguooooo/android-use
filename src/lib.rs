@@ -3,6 +3,7 @@ pub mod backend;
 pub mod device;
 pub mod flow;
 pub mod http;
+pub mod instances;
 pub mod mcp;
 mod runner;
 pub mod tools;
